@@ -123,6 +123,85 @@ pub struct TableUse {
     pub confidence: Confidence,
 }
 
+/// 시그니처를 자르는 글자 수.
+pub const SIGNATURE_MAX_CHARS: usize = 200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymbolKind {
+    Function,
+    Method,
+    Class,
+    Interface,
+    TypeAlias,
+    Enum,
+    Constant,
+    Component,
+    Hook,
+}
+
+impl SymbolKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SymbolKind::Function => "function",
+            SymbolKind::Method => "method",
+            SymbolKind::Class => "class",
+            SymbolKind::Interface => "interface",
+            SymbolKind::TypeAlias => "type_alias",
+            SymbolKind::Enum => "enum",
+            SymbolKind::Constant => "constant",
+            SymbolKind::Component => "component",
+            SymbolKind::Hook => "hook",
+        }
+    }
+}
+
+/// 파일 안의 이름 있는 선언 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolFact {
+    pub file: String,
+    /// 파일 안 이름. 메서드는 `Class.method`.
+    pub name: String,
+    pub kind: SymbolKind,
+    pub signature: String,
+    pub line: u32,
+    pub end_line: u32,
+    pub doc: String,
+    pub exported: bool,
+    /// 메서드면 클래스 이름, 아니면 빈 문자열.
+    pub parent: String,
+    /// 수신자를 몰라 풀지 못한 메서드 호출의 이름(중복 없음, 처음 나온 순서).
+    pub unresolved_calls: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LinkKind {
+    Uses,
+    Extends,
+    Overrides,
+}
+
+impl LinkKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkKind::Uses => "USES",
+            LinkKind::Extends => "EXTENDS",
+            LinkKind::Overrides => "OVERRIDES",
+        }
+    }
+}
+
+/// 심볼 사이의 풀린 관계.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolLink {
+    pub kind: LinkKind,
+    pub file: String,
+    /// 빈 문자열이면 모듈 수준 코드(파일에서 나가는 관계).
+    pub from: String,
+    pub to_file: String,
+    pub to: String,
+    pub line: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RepoFacts {
     pub files: Vec<String>,
@@ -132,6 +211,12 @@ pub struct RepoFacts {
     pub table_uses: Vec<TableUse>,
     pub schema: Schema,
     pub problems: Vec<Problem>,
+    pub symbols: Vec<SymbolFact>,
+    pub links: Vec<SymbolLink>,
+    /// (가져오는 파일, 가져온 파일): 통째로 가져와 풀 수 없게 쓰는 import.
+    pub opaque_imports: Vec<(String, String)>,
+    /// (재내보내는 파일, 원래 파일): `export * from`, `from x import *`.
+    pub star_reexports: Vec<(String, String)>,
 }
 
 impl RepoFacts {
@@ -146,6 +231,10 @@ impl RepoFacts {
                 tables: [self.schema.tables, other.schema.tables].concat(),
             },
             problems: [self.problems, other.problems].concat(),
+            symbols: [self.symbols, other.symbols].concat(),
+            links: [self.links, other.links].concat(),
+            opaque_imports: [self.opaque_imports, other.opaque_imports].concat(),
+            star_reexports: [self.star_reexports, other.star_reexports].concat(),
         }
     }
 }

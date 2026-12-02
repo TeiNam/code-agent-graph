@@ -2,6 +2,7 @@
 
 pub mod python;
 mod python_routes;
+pub mod resolve;
 pub mod sql;
 mod tree;
 pub mod typescript;
