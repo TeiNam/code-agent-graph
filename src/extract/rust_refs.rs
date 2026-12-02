@@ -182,10 +182,14 @@ fn field_access(node: Node, walk: &Walk, place: &Place, out: &mut Found) {
 }
 
 fn string(node: Node, walk: &Walk, place: &Place, out: &mut Found) {
+    // `\n` 과 줄 잇기(`\` + 줄바꿈)는 낱말을 가르는 공백으로 읽는다.
     let content: String = children(node)
         .into_iter()
-        .filter(|part| part.kind() == "string_content")
-        .map(|part| text(part, walk.source))
+        .filter_map(|part| match part.kind() {
+            "string_content" => Some(text(part, walk.source)),
+            "escape_sequence" => Some(" "),
+            _ => None,
+        })
         .collect();
     if is_sql(&content) {
         out.sql.push(SqlText {

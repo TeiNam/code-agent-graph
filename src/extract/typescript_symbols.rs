@@ -201,14 +201,18 @@ impl Builder<'_> {
         self.add(node, statement, name, keyword.1, &signature, exported);
     }
 
-    /// `exports.f = (…) => …`, `module.exports.f = function (…) {…}`
+    /// `exports.f = (…) => …`, `module.exports.f = function (…) {…}`, `module.exports = function f(…) {…}`
     fn exported_function(&mut self, statement: Node) {
-        let Some((ExportTarget::Named(name), assignment, value)) =
-            export_assignment(statement, self.source)
-        else {
+        let Some((target, assignment, value)) = export_assignment(statement, self.source) else {
             return;
         };
-        if let Some((function, _)) = callable(value, self.source) {
+        // `module.exports = function work() {…}` 는 함수 자신의 이름으로 적는다.
+        let name = match target {
+            ExportTarget::Named(name) => Some(name),
+            ExportTarget::Whole => self.name_of(value),
+        };
+        let function = callable(value, self.source).zip(name);
+        if let Some(((function, _), name)) = function {
             let signature = self
                 .slice(assignment.start_byte(), head_end(function))
                 .to_string();

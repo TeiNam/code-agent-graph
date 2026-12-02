@@ -202,3 +202,50 @@ fn minified_bundles_are_not_read() {
     ]);
     assert_eq!(f.files, ["src/a.js"]);
 }
+
+#[test]
+fn unterminated_string_with_multibyte_text_does_not_panic() {
+    let f = mini(&[(
+        "a.js",
+        "const m = require(\"./한\n);\nimport x from './한\n",
+    )]);
+    assert_eq!(f.files, ["a.js"]);
+}
+
+#[test]
+fn commonjs_default_functions_barrels_and_quoted_keys_resolve() {
+    let f = mini(&[
+        (
+            "work.js",
+            "function helper() {}\nmodule.exports = function work() {\n  helper();\n};\n",
+        ),
+        ("leaf.js", "exports.run = () => {};\n"),
+        ("barrel.js", "module.exports = require('./leaf');\n"),
+        (
+            "quoted.js",
+            "function real() {}\nmodule.exports = { \"go\": real };\n",
+        ),
+        (
+            "replaced.js",
+            "class Old {\n  static run() {}\n}\nfunction current() {}\n\
+             module.exports = Old;\nmodule.exports = { run: current };\n",
+        ),
+        (
+            "app.js",
+            "const work = require('./work');\nconst api = require('./barrel');\n\
+             const quoted = require('./quoted');\nconst replaced = require('./replaced');\n\
+             function main() {\n  work();\n  api.run();\n  quoted.go();\n  replaced.run();\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        link_lines(&f, "USES", "app.js::main"),
+        [
+            "leaf.js::run",
+            "quoted.js::real",
+            "replaced.js::current",
+            "work.js::work",
+        ]
+    );
+    assert_eq!(link_lines(&f, "USES", "work.js::work"), ["work.js::helper"]);
+    assert!(symbol(&f, "work.js", "work").exported);
+}

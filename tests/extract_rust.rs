@@ -370,3 +370,101 @@ fn paths_through_an_imported_module_or_type_resolve() {
         ]
     );
 }
+
+#[test]
+fn qualified_external_type_is_not_a_local_type_of_the_same_name() {
+    let f = mini(&[(
+        "src/lib.rs",
+        "pub struct Vec;\nimpl Vec { pub fn len(&self) -> usize { 0 } }\n\
+         pub fn run(v: &std::vec::Vec<u8>) -> usize { v.len() }\n",
+    )]);
+    assert!(link_lines(&f, "USES", "src/lib.rs::run").is_empty());
+    assert_eq!(calls(&f, "run"), ["len"]);
+}
+
+#[test]
+fn names_inside_an_inline_module_prefer_that_module() {
+    let f = mini(&[(
+        "src/lib.rs",
+        "fn helper() {}\npub struct T;\n\
+         mod inner {\n    fn helper() {}\n    pub struct T;\n    impl T { pub fn new() -> T { T } }\n\
+         pub fn run() { helper(); T::new(); }\n}\n",
+    )]);
+    assert_eq!(
+        link_lines(&f, "USES", "src/lib.rs::inner.run"),
+        ["src/lib.rs::inner.T.new", "src/lib.rs::inner.helper"]
+    );
+}
+
+#[test]
+fn crate_in_a_binary_root_is_the_binary() {
+    let f = mini(&[
+        ("src/lib.rs", "pub fn work() {}\n"),
+        (
+            "src/main.rs",
+            "fn work() {}\nfn main() { crate::work(); }\n",
+        ),
+    ]);
+    assert_eq!(
+        link_lines(&f, "USES", "src/main.rs::main"),
+        ["src/main.rs::work"]
+    );
+}
+
+#[test]
+fn path_qualified_trait_impl_extends_and_overrides() {
+    let f = mini(&[
+        (
+            "src/lib.rs",
+            "pub mod base;\npub struct S;\nimpl crate::base::Tr for S {\n    fn run(&self) {}\n}\n",
+        ),
+        ("src/base.rs", "pub trait Tr {\n    fn run(&self);\n}\n"),
+    ]);
+    assert_eq!(
+        link_lines(&f, "EXTENDS", "src/lib.rs::S"),
+        ["src/base.rs::Tr"]
+    );
+    assert_eq!(
+        link_lines(&f, "OVERRIDES", "src/lib.rs::S.run"),
+        ["src/base.rs::Tr.run"]
+    );
+}
+
+#[test]
+fn cargo_name_with_comment_or_single_quotes_is_read() {
+    for manifest in [
+        "[package]\nname = \"demo\" # crate name\n",
+        "[package]\nname = 'demo'\n",
+    ] {
+        let f = mini(&[
+            ("Cargo.toml", manifest),
+            ("src/lib.rs", "pub fn work() {}\n"),
+            (
+                "tests/it.rs",
+                "use demo::work;\n#[test]\nfn it() { work(); }\n",
+            ),
+        ]);
+        assert_eq!(
+            link_lines(&f, "USES", "tests/it.rs::it"),
+            ["src/lib.rs::work"],
+            "{manifest}"
+        );
+    }
+}
+
+#[test]
+fn sql_with_escapes_keeps_its_words_apart() {
+    let f = mini(&[
+        (
+            "schema.sql",
+            "CREATE TABLE user (user_id INT PRIMARY KEY, email VARCHAR(100));\n",
+        ),
+        (
+            "src/lib.rs",
+            "pub fn a() { let sql = \"SELECT email FROM\\nuser\"; }\n\
+             pub fn b() {\n    let sql = \"SELECT email \\\n        FROM user\";\n}\n",
+        ),
+    ]);
+    let who: Vec<_> = f.table_uses.iter().map(|u| u.function.as_str()).collect();
+    assert_eq!(who, ["a", "b"]);
+}

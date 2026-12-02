@@ -216,7 +216,10 @@ fn visit(node: Node, context: &Context, function: &str, out: &mut TsFile) {
 pub(super) fn literal(node: Node, source: &str) -> Option<String> {
     let raw = text(node, source);
     match node.kind() {
-        "string" | "template_string" if raw.len() >= 2 => Some(raw[1..raw.len() - 1].to_string()),
+        // 닫히지 않은 문자열은 끝이 글자 경계가 아닐 수 있다.
+        "string" | "template_string" if raw.len() >= 2 => {
+            raw.get(1..raw.len() - 1).map(str::to_string)
+        }
         _ => None,
     }
 }

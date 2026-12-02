@@ -51,7 +51,8 @@ fn object_entries<'a>(object: Node, source: &'a str) -> Vec<(&'a str, &'a str)> 
                 let value = entry
                     .child_by_field_name("value")
                     .filter(|value| value.kind() == "identifier")?;
-                Some((text(key, source), text(value, source)))
+                let key = text(key, source).trim_matches(['"', '\'']);
+                Some((key, text(value, source)))
             }
             _ => None,
         })
@@ -93,7 +94,17 @@ pub(super) fn exports(statement: Node, context: &Context, out: &mut TsFile) {
             out.default_export = Some(text(value, context.source).to_string());
             Vec::new()
         }
-        (ExportTarget::Whole, "object") => object_entries(value, context.source),
+        (ExportTarget::Whole, "object") => {
+            // 앞서 `module.exports = X` 가 있었어도 이제 내보내는 것은 이 객체다.
+            out.default_export = None;
+            object_entries(value, context.source)
+        }
+        // `module.exports = function work() {…}`
+        (ExportTarget::Whole, "function_expression") => {
+            let name = value.child_by_field_name("name");
+            out.default_export = name.map(|name| text(name, context.source).to_string());
+            Vec::new()
+        }
         (ExportTarget::Named(key), "identifier") => vec![(key, text(value, context.source))],
         _ => Vec::new(),
     };
@@ -129,6 +140,16 @@ pub(super) fn require(call: Node, specifier: &str, context: &Context, out: &mut 
             out.bindings
                 .insert(text(local, context.source).to_string(), (file, imported));
         }
+        return;
+    }
+    // `module.exports = require('./leaf')`: 저쪽이 내보내는 것을 그대로 내보낸다.
+    let reexports = parent.kind() == "assignment_expression"
+        && parent
+            .child_by_field_name("left")
+            .and_then(|left| export_target(left, context.source))
+            == Some(ExportTarget::Whole);
+    if reexports && file != out.path {
+        out.star_sources.push(file);
         return;
     }
     let Some(name) = declared(parent) else {

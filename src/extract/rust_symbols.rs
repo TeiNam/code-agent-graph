@@ -31,11 +31,14 @@ pub(super) fn type_name(node: Node, source: &str, unwrap: bool) -> Option<String
     let field = |name| node.child_by_field_name(name);
     match node.kind() {
         "type_identifier" => Some(text(node, source).to_string()),
-        "scoped_type_identifier" => field("name").map(|name| text(name, source).to_string()),
+        // 경로로 적은 타입(`std::vec::Vec`)은 이 파일에서 보이는 같은 이름과 다른 것일 수 있다.
+        "scoped_type_identifier" if !unwrap => {
+            field("name").map(|name| text(name, source).to_string())
+        }
         "reference_type" if unwrap => type_name(field("type")?, source, unwrap),
         "dynamic_type" | "abstract_type" if unwrap => type_name(field("trait")?, source, unwrap),
         "generic_type" => {
-            let name = type_name(field("type")?, source, false)?;
+            let name = type_name(field("type")?, source, unwrap)?;
             if !unwrap || !DEREF_WRAPPERS.contains(&name.as_str()) {
                 return Some(name);
             }
@@ -46,7 +49,7 @@ pub(super) fn type_name(node: Node, source: &str, unwrap: bool) -> Option<String
     }
 }
 
-/// 부모로 적는 이름: `Display`, `fmt.Display`(해석기는 `모듈.이름` 을 안다).
+/// 부모로 적는 이름: `Display`, `fmt.Display`, `crate::base.Tr`(해석기는 `모듈.이름` 을 안다).
 fn base_name(node: Node, source: &str) -> Option<String> {
     let inner = match node.kind() {
         "generic_type" => node.child_by_field_name("type")?,
@@ -54,7 +57,11 @@ fn base_name(node: Node, source: &str) -> Option<String> {
     };
     match inner.kind() {
         "type_identifier" => Some(text(inner, source).to_string()),
-        "scoped_type_identifier" => Some(text(inner, source).replace("::", ".")),
+        "scoped_type_identifier" => {
+            let path = text(inner.child_by_field_name("path")?, source);
+            let name = text(inner.child_by_field_name("name")?, source);
+            Some(format!("{path}.{name}"))
+        }
         _ => None,
     }
 }

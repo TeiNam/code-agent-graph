@@ -1,7 +1,7 @@
 //! Rust 추출기: 모듈 경로와 `use` 해석, 심볼·참조, SQL 문자열.
 
 use super::python_symbols::receiver_map;
-use super::resolve::{resolve, Binding, FileScope, RawRef, RefKind};
+use super::resolve::{resolve, Binding, ClassBase, FileScope, RawRef, RefKind};
 use super::rust_refs::{collect, SqlText, Walk};
 use super::rust_symbols::{collect_receivers, declare, Declared};
 use super::sql::{analyze_dynamic_sql, analyze_sql, names_a_table};
@@ -35,6 +35,8 @@ struct Location {
     base: String,
     /// 그 기준에서의 모듈 경로.
     module: Vec<String>,
+    /// 이 파일의 경로.
+    file: String,
 }
 
 /// `a/b.rs`·`a/b/mod.rs` → `[a, b]`. 루트 파일(`lib.rs`, `main.rs`)은 빈 경로.
@@ -54,6 +56,13 @@ fn module_path(parts: &[&str]) -> Vec<String> {
 }
 
 fn locate(file: &str) -> Location {
+    Location {
+        file: file.to_string(),
+        ..place(file)
+    }
+}
+
+fn place(file: &str) -> Location {
     let parts: Vec<&str> = file.split('/').collect();
     let folders = &parts[..parts.len() - 1];
     let source = folders.iter().position(|part| *part == SOURCE_DIR);
@@ -63,6 +72,7 @@ fn locate(file: &str) -> Location {
             package: parts[..at].join("/"),
             base: parts[..=at].join("/"),
             module: module_path(&parts[at + 1..]),
+            ..Location::default()
         },
         // `tests/` 바로 아래 파일은 그 자체가 루트다.
         (None, Some(at)) => Location {
@@ -72,11 +82,13 @@ fn locate(file: &str) -> Location {
                 [_] => Vec::new(),
                 nested => module_path(nested),
             },
+            ..Location::default()
         },
         (None, None) => Location {
             package: folders.join("/"),
             base: folders.join("/"),
             module: Vec::new(),
+            ..Location::default()
         },
     }
 }
@@ -95,7 +107,8 @@ fn crate_name(root: &Path, package: &str) -> Option<String> {
             .strip_prefix("name")
             .and_then(|rest| rest.trim_start().strip_prefix('='));
         if let Some(value) = value {
-            names.insert(section, value.trim().trim_matches('"'));
+            let bare = value.split('#').next().unwrap_or(value).trim();
+            names.insert(section, bare.trim_matches(['"', '\'']));
         }
     }
     names
@@ -147,6 +160,9 @@ impl Paths<'_> {
     fn resolve(&self, here: &Location, current: &[String], parts: &[String]) -> Option<Target> {
         let (first, rest) = parts.split_first()?;
         let supers = parts.iter().take_while(|part| *part == "super").count();
+        // 루트 파일(`main.rs`, `tests/it.rs`)에서 적은 `crate::x` 의 루트는 그 파일 자신이다.
+        let own_root = (here.module.is_empty() && !self.crates.contains_key(first.as_str()))
+            .then(|| here.file.clone());
         // (기준 폴더, 루트부터의 경로, 모듈로 풀려야 하는 최소 조각 수)
         let (base, absolute, least) = match first.as_str() {
             "crate" => (here.base.clone(), rest.to_vec(), 0),
@@ -167,7 +183,10 @@ impl Paths<'_> {
             },
         };
         (least..=absolute.len()).rev().find_map(|taken| {
-            let file = self.module_file(&base, &absolute[..taken])?;
+            let file = match (taken, &own_root) {
+                (0, Some(own)) => own.clone(),
+                _ => self.module_file(&base, &absolute[..taken])?,
+            };
             Some(match absolute.get(taken) {
                 Some(name) => Target::Item(file, name.clone()),
                 None => Target::Module(file),
@@ -340,13 +359,19 @@ fn declarations(node: Node, context: &Context, inline: &[String], out: &mut Rust
 }
 
 /// 본문에 경로로 적은 것(`crate::a::f()`)의 앞부분을 묶는다.
-fn bind_inline_paths(context: &Context, refs: &[RawRef], out: &mut RustFile) {
+fn bind_inline_paths(context: &Context, refs: &[RawRef], bases: &[ClassBase], out: &mut RustFile) {
+    // `impl crate::base::Tr for S` 의 부모는 `crate::base.Tr` 로 적혀 있다.
+    let base_owners = bases
+        .iter()
+        .filter_map(|base| base.base.rsplit_once('.'))
+        .map(|(owner, _)| owner);
     let owners: BTreeSet<&str> = refs
         .iter()
         .filter_map(|reference| match &reference.kind {
             RefKind::Member { object, .. } => Some(object.as_str()),
             _ => None,
         })
+        .chain(base_owners)
         .filter(|owner| owner.contains(PATH_SEPARATOR) || PATH_KEYWORDS.contains(owner))
         .collect();
     for owner in owners {
@@ -376,6 +401,42 @@ fn bind_inline_paths(context: &Context, refs: &[RawRef], out: &mut RustFile) {
             bind(out, owner.to_string(), target);
         }
     }
+}
+
+/// 파일 안 모듈(`mod inner { … }`)에서 적은 이름은 그 모듈의 심볼이 먼저다.
+fn prefer_inline(reference: RawRef, prefixes: &BTreeSet<&str>, names: &BTreeSet<&str>) -> RawRef {
+    let prefix = prefixes
+        .iter()
+        .filter(|prefix| reference.from.starts_with(**prefix))
+        .max_by_key(|prefix| prefix.len());
+    let Some(prefix) = prefix else {
+        return reference;
+    };
+    let inner = |name: String| {
+        let full = format!("{prefix}{name}");
+        match names.contains(full.as_str()) {
+            true => full,
+            false => name,
+        }
+    };
+    let kind = match reference.kind {
+        RefKind::Name(name) => RefKind::Name(inner(name)),
+        RefKind::Member {
+            object,
+            name,
+            is_call,
+        } => RefKind::Member {
+            object: inner(object),
+            name,
+            is_call,
+        },
+        RefKind::Typed { class, name } => RefKind::Typed {
+            class: inner(class),
+            name,
+        },
+        other => other,
+    };
+    RawRef { kind, ..reference }
 }
 
 fn parse_file(root: &Path, file: &str, paths: &Paths) -> RustFile {
@@ -415,18 +476,25 @@ fn parse_file(root: &Path, file: &str, paths: &Paths) -> RustFile {
         ..empty
     };
     declarations(tree.root_node(), &context, &[], &mut out);
-    bind_inline_paths(&context, &found.refs, &mut out);
+    bind_inline_paths(&context, &found.refs, &scope.bases, &mut out);
+    let prefixes: BTreeSet<&str> = nested
+        .iter()
+        .filter_map(|(short, full)| full.strip_suffix(short.as_str()))
+        .collect();
+    let names: BTreeSet<&str> = scope.symbols.iter().map(|s| s.name.as_str()).collect();
     // 파일 안 모듈의 심볼은 그 모듈 안에서 짧은 이름으로 부른다.
-    for (short, full) in nested {
+    for (short, full) in &nested {
         let file = file.to_string();
+        let name = full.clone();
         out.bindings
-            .entry(short)
-            .or_insert(Binding::Symbol { file, name: full });
+            .entry(short.clone())
+            .or_insert(Binding::Symbol { file, name });
     }
     // Rust 에서 모듈은 값이 아니다: 모듈과 이름이 같은 읽기는 다른 것이다.
     let refs = found
         .refs
         .into_iter()
+        .map(|reference| prefer_inline(reference, &prefixes, &names))
         .filter(|reference| match &reference.kind {
             RefKind::Name(name) => !matches!(out.bindings.get(name), Some(Binding::Module { .. })),
             _ => true,
