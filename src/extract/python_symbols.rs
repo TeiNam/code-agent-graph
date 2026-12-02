@@ -13,6 +13,7 @@ use tree_sitter::Node;
 /// 상수 시그니처에 싣는 오른쪽 값의 글자 수.
 const CONSTANT_VALUE_CHARS: usize = 60;
 const SELF_NAMES: [&str; 2] = ["self", "cls"];
+const OWN_PREFIXES: [&str; 3] = ["self.", "cls.", "this."];
 /// 타입 표기에서 "값 없음" 을 뜻하는 이름.
 const NULLISH: [&str; 3] = ["None", "null", "undefined"];
 
@@ -236,7 +237,29 @@ pub(super) struct Receivers {
     pub aliases: Vec<(String, String)>,
 }
 
-fn collect_receivers(node: Node, source: &str, out: &mut Receivers) {
+/// 수신자 표의 키. `self.x` 는 클래스 안 어디서나 같고, 그 밖의 이름은 감싸는 심볼 안에서만 통한다.
+pub(super) fn receiver_key(scope: &str, receiver: &str) -> String {
+    let is_own = OWN_PREFIXES.iter().any(|own| receiver.starts_with(own));
+    let scope = match scope.split_once('.') {
+        Some((class, _)) if is_own => class,
+        _ => scope,
+    };
+    format!("{scope}|{receiver}")
+}
+
+/// 심볼 `from` 안에서 본 수신자의 클래스. 없으면 모듈 수준에서 정해진 것을 본다.
+pub(super) fn receiver_class<'a>(
+    receivers: &'a HashMap<String, String>,
+    from: &str,
+    receiver: &str,
+) -> Option<&'a String> {
+    receivers
+        .get(&receiver_key(from, receiver))
+        .or_else(|| receivers.get(&receiver_key("", receiver)))
+}
+
+fn collect_receivers(node: Node, source: &str, scope: &str, out: &mut Receivers) {
+    let key = |receiver: &str| receiver_key(scope, receiver);
     let field = |name| node.child_by_field_name(name);
     let class_of =
         |annotation: Option<Node>| annotation.and_then(|t| annotated_class(text(t, source)));
@@ -249,9 +272,9 @@ fn collect_receivers(node: Node, source: &str, out: &mut Receivers) {
                     .filter(|callee| matches!(callee.kind(), "identifier" | "attribute"))
                     .map(|callee| text(callee, source).to_string());
                 if let Some(class) = class_of(field("type")).or(constructed) {
-                    out.typed.push((receiver.to_string(), class));
+                    out.typed.push((key(receiver), class));
                 } else if let Some(other) = field("right").and_then(|r| receiver_text(r, source)) {
-                    out.aliases.push((receiver.to_string(), other.to_string()));
+                    out.aliases.push((key(receiver), key(other)));
                 }
             }
         }
@@ -260,13 +283,15 @@ fn collect_receivers(node: Node, source: &str, out: &mut Receivers) {
                 .or_else(|| node.named_child(0))
                 .filter(|name| name.kind() == "identifier");
             if let (Some(name), Some(class)) = (name, class_of(field("type"))) {
-                out.typed.push((text(name, source).to_string(), class));
+                out.typed.push((key(text(name, source)), class));
             }
         }
         _ => {}
     }
+    let owned = symbol_name(node, source);
+    let inner = owned.as_deref().unwrap_or(scope);
     for child in children(node) {
-        collect_receivers(child, source, out);
+        collect_receivers(child, source, inner, out);
     }
 }
 
@@ -285,11 +310,10 @@ fn unambiguous(pairs: &[(String, String)]) -> HashMap<String, String> {
         .collect()
 }
 
-/// 수신자 글자(`x`, `self.x`) → 클래스 이름. 파일 전체에서 모은다.
-// shortcut: 함수별 범위를 보지 않는다(다른 함수의 같은 이름 매개변수에 타입이 옮는다), 틀린 연결이 보이면 함수 단위로 나눈다
+/// `receiver_key` → 클래스 이름.
 fn receiver_types(root: Node, source: &str) -> HashMap<String, String> {
     let mut found = Receivers::default();
-    collect_receivers(root, source, &mut found);
+    collect_receivers(root, source, "", &mut found);
     receiver_map(&found)
 }
 
@@ -373,19 +397,22 @@ fn attribute(node: Node, walk: &Walk, from: &str, out: &mut Vec<RawRef>) {
         .parent()
         .is_some_and(|parent| parent.kind() == "call" && is_field(parent, "function", node));
     let is_simple = object.kind() == "identifier";
-    let typed = walk.receivers.get(receiver);
+    let typed = receiver_class(&walk.receivers, from, receiver);
     let kind = match typed {
         Some(class) => is_call.then(|| RefKind::Typed {
             class: class.clone(),
             name,
         }),
-        None if is_simple && SELF_NAMES.contains(&receiver) => Some(RefKind::SelfMember { name }),
+        None if is_simple && SELF_NAMES.contains(&receiver) => {
+            Some(RefKind::SelfMember { name, is_call })
+        }
         None if is_simple => Some(RefKind::Member {
             object: receiver.to_string(),
             name,
             is_call,
         }),
-        None if !is_call => None,
+        // `import a.b` 뒤의 `a.b.f`, `a.b.CONST` 는 호출이 아니어도 본다.
+        None if !is_call && object.kind() != "attribute" => None,
         None => Some(match constructed_class(object, walk.source) {
             Some(class) => RefKind::Typed { class, name },
             None => RefKind::Member {

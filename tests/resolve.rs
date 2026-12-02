@@ -215,18 +215,21 @@ fn inheritance_fixture() -> Vec<FileScope> {
                 "S.run",
                 RefKind::SelfMember {
                     name: "ping".into(),
+                    is_call: true,
                 },
             ),
             raw(
                 "S.run",
                 RefKind::SelfMember {
                     name: "save".into(),
+                    is_call: true,
                 },
             ),
             raw(
                 "S.run",
                 RefKind::SelfMember {
                     name: "attr".into(),
+                    is_call: false,
                 },
             ),
             name_ref("S.run", "Base"),
@@ -303,6 +306,7 @@ fn cycles_terminate() {
                 "A.m",
                 RefKind::SelfMember {
                     name: "nosuch".into(),
+                    is_call: false,
                 },
             ),
         ],
@@ -321,4 +325,82 @@ fn cycles_terminate() {
     };
     let r = resolve(vec![x, y]);
     assert!(uses(&r).is_empty());
+}
+
+#[test]
+fn call_through_a_non_class_symbol_is_also_recorded_by_name() {
+    // `DB = Database()` 뒤 다른 파일의 `DB.query()`: 상수로 잇되, 메서드 이름도 남긴다.
+    let r = resolve(vec![
+        FileScope {
+            path: "a.py".into(),
+            symbols: vec![sym("a.py", "DB", SymbolKind::Constant)],
+            ..Default::default()
+        },
+        scope_with(
+            "b.py",
+            "h",
+            &[("DB", sym_binding("a.py", "DB"))],
+            vec![
+                member_ref("h", "DB", "query", true),
+                member_ref("h", "DB", "name", false),
+            ],
+        ),
+    ]);
+    assert_eq!(uses(&r), ["b.py::h -> a.py::DB"]);
+    let h = r.symbols.iter().find(|s| s.name == "h").unwrap();
+    assert_eq!(h.unresolved_calls, ["query"]);
+}
+
+#[test]
+fn self_call_that_no_known_class_declares_is_recorded_by_name() {
+    // 템플릿 메서드: 부모가 자식이 정의할 `self.hook()` 을 부른다.
+    let r = resolve(vec![FileScope {
+        path: "base.py".into(),
+        symbols: vec![
+            sym("base.py", "Base", Class),
+            sym("base.py", "Base.run", Method),
+        ],
+        refs: vec![
+            raw(
+                "Base.run",
+                RefKind::SelfMember {
+                    name: "hook".into(),
+                    is_call: true,
+                },
+            ),
+            raw(
+                "Base.run",
+                RefKind::SelfMember {
+                    name: "state".into(),
+                    is_call: false,
+                },
+            ),
+        ],
+        ..Default::default()
+    }]);
+    let run = r.symbols.iter().find(|s| s.name == "Base.run").unwrap();
+    assert_eq!(run.unresolved_calls, ["hook"]);
+}
+
+#[test]
+fn many_mutual_star_imports_resolve_quickly() {
+    const FILES: usize = 9;
+    let scopes: Vec<FileScope> = (0..FILES)
+        .map(|n| FileScope {
+            path: format!("s{n}.py"),
+            symbols: vec![sym(&format!("s{n}.py"), "user", Function)],
+            star_sources: (0..FILES)
+                .filter(|other| *other != n)
+                .map(|other| format!("s{other}.py"))
+                .collect(),
+            refs: (0..30)
+                .map(|k| name_ref("user", &format!("missing{k}")))
+                .collect(),
+            ..Default::default()
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let r = resolve(scopes);
+    assert!(uses(&r).is_empty());
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
 }

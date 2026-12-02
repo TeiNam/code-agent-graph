@@ -16,7 +16,7 @@
 | `EXTENDS` / `OVERRIDES` | 30 / 0 | 없음 |
 | 핸들러 심볼을 찾은 엔드포인트(`HANDLED_BY`) | 162 / 167 (나머지 5개는 `HANDLED_IN`) | 전부 `HANDLED_IN` |
 | 심볼에서 나가는 `READS`·`WRITES`·`MAKES` | 1,007 (파일에서 나가는 것 0) | 전부 파일에서 |
-| 수신자 미상 호출(이름 수) | 2,829 | 없음 |
+| 수신자 미상 호출(이름 수) | 2,829 (전체 검토 수정 뒤 3,088) | 없음 |
 | 통째 import(심볼 미상) | 25 | 없음 |
 
 심볼 종류: method 810, function 641, class 321, interface 268, component 139, constant 137, type_alias 30, hook 11.
@@ -82,4 +82,3 @@
 - 2단계 Rust 추출기, 3단계 JS/Node.js 추출기. 모델과 해석기(`extract/resolve.rs`)는 언어를 가정하지 않으므로
   추출기만 더하면 된다. 그때 `python_symbols.rs` 의 공용 도우미(`shorten`, `receiver_map` 등)를 공용 모듈로 옮긴다.
 - 표준 라이브러리·로거 호출을 수신자 미상 목록에서 빼는 것(잡음 줄이기).
-- 수신자 타입을 파일 전체가 아니라 함수 범위로 모으는 것.

@@ -5,9 +5,9 @@
 //! 호출은 이름만 적어 둔다(조회할 때 "이름만 일치" 로 쓴다).
 
 use crate::model::{LinkKind, SymbolFact, SymbolKind, SymbolLink};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// 이름·상속 사슬을 따라가는 한도. 순환에서 멈추기 위한 값이다.
+/// 상속 사슬을 따라가는 한도. 순환에서 멈추기 위한 값이다.
 const MAX_RESOLVE_DEPTH: usize = 8;
 
 /// import 로 묶인 이름이 가리키는 것.
@@ -32,7 +32,7 @@ pub enum RefKind {
         is_call: bool,
     },
     /// `self.m`, `this.m`
-    SelfMember { name: String },
+    SelfMember { name: String, is_call: bool },
     /// 수신자 타입을 아는 `obj.m`
     Typed { class: String, name: String },
 }
@@ -81,6 +81,8 @@ type Found = (String, String);
 
 enum Outcome {
     Link(Found),
+    /// 클래스가 아닌 심볼을 거친 호출(`DB.query()`): 그 심볼로 잇고, 메서드 이름도 남긴다.
+    LinkAndName(Found, String),
     Opaque(String),
     Unresolved(String),
     Nothing,
@@ -115,8 +117,18 @@ impl<'a> Index<'a> {
     }
 
     /// 파일 `file` 에서 보이는 이름 `name` 이 가리키는 심볼.
-    fn find(&self, file: &str, name: &str, depth: usize) -> Option<Found> {
-        if depth > MAX_RESOLVE_DEPTH {
+    fn find(&self, file: &str, name: &str) -> Option<Found> {
+        self.find_in(file, name, &mut HashSet::new())
+    }
+
+    /// `seen` 은 이미 본 (파일, 이름). 서로를 통째로 가져오는 파일들에서 같은 곳을 다시 보지 않는다.
+    fn find_in<'s>(
+        &'s self,
+        file: &'s str,
+        name: &'s str,
+        seen: &mut HashSet<(&'s str, &'s str)>,
+    ) -> Option<Found> {
+        if !seen.insert((file, name)) {
             return None;
         }
         let scope = self.scopes.get(file)?;
@@ -124,29 +136,29 @@ impl<'a> Index<'a> {
             return Some((file.to_string(), name.to_string()));
         }
         let bound = match scope.bindings.get(name) {
-            Some(Binding::Symbol { file, name }) => self.find(file, name, depth + 1),
+            Some(Binding::Symbol { file, name }) => self.find_in(file, name, seen),
             Some(Binding::Default { file }) => self
                 .scopes
                 .get(file.as_str())
                 .and_then(|target| target.default_export.as_deref())
-                .and_then(|exported| self.find(file, exported, depth + 1)),
+                .and_then(|exported| self.find_in(file, exported, seen)),
             Some(Binding::Module { .. }) | None => None,
         };
         bound.or_else(|| {
             scope
                 .star_sources
                 .iter()
-                .find_map(|source| self.find(source, name, depth + 1))
+                .find_map(|source| self.find_in(source, name, seen))
         })
     }
 
     /// `Base` 또는 `mod.Base` 로 적힌 이름.
     fn find_dotted(&self, file: &str, text: &str) -> Option<Found> {
         let Some((object, name)) = text.split_once('.') else {
-            return self.find(file, text, 0);
+            return self.find(file, text);
         };
         match self.scopes.get(file)?.bindings.get(object)? {
-            Binding::Module { file } => self.find(file, name, 0),
+            Binding::Module { file } => self.find(file, name),
             _ => None,
         }
     }
@@ -196,13 +208,14 @@ impl<'a> Index<'a> {
             return Outcome::Nothing;
         };
         if let Some(Binding::Module { file }) = scope.bindings.get(object) {
-            return link_or_nothing(self.find(file, name, 0));
+            return link_or_nothing(self.find(file, name));
         }
-        match self.find(&scope.path, object, 0) {
+        match self.find(&scope.path, object) {
             // 메서드가 없으면 그 심볼 자체를 쓴 것이다(`Cls.attr`, `CONFIG.get(x)`).
             Some(target) if self.is_class(&target) => {
                 Outcome::Link(self.find_method(&target, name, 0).unwrap_or(target))
             }
+            Some(target) if *is_call => Outcome::LinkAndName(target, name.clone()),
             Some(target) => Outcome::Link(target),
             None if *is_call => Outcome::Unresolved(name.clone()),
             None => Outcome::Nothing,
@@ -213,16 +226,21 @@ impl<'a> Index<'a> {
         match &reference.kind {
             RefKind::Name(name) => match scope.bindings.get(name) {
                 Some(Binding::Module { file }) => Outcome::Opaque(file.clone()),
-                _ => link_or_nothing(self.find(&scope.path, name, 0)),
+                _ => link_or_nothing(self.find(&scope.path, name)),
             },
             RefKind::Member { .. } => self.member(scope, reference),
-            RefKind::SelfMember { name } => {
+            RefKind::SelfMember { name, is_call } => {
                 let class = scope
                     .symbols
                     .iter()
                     .find(|s| s.name == reference.from)
                     .map(|s| (scope.path.clone(), s.parent.clone()));
-                link_or_nothing(class.and_then(|class| self.find_method(&class, name, 0)))
+                // 자기·부모 클래스에 없는 호출(자식이 정의하는 메서드, 믹스인)은 이름으로 남긴다.
+                match class.and_then(|class| self.find_method(&class, name, 0)) {
+                    Some(method) => Outcome::Link(method),
+                    None if *is_call => Outcome::Unresolved(name.clone()),
+                    None => Outcome::Nothing,
+                }
             }
             RefKind::Typed { class, name } => self
                 .find_dotted(&scope.path, class)
@@ -312,24 +330,27 @@ pub fn resolve(scopes: Vec<FileScope>) -> Resolved {
     let mut unresolved: HashMap<(&str, &str), Vec<String>> = HashMap::new();
     for scope in &scopes {
         for reference in &scope.refs {
-            match index.outcome(scope, reference) {
-                Outcome::Link(to) => links.push(link(
-                    LinkKind::Uses,
-                    scope,
-                    &reference.from,
-                    to,
-                    reference.line,
-                )),
-                Outcome::Opaque(file) => opaque.push((scope.path.clone(), file)),
-                Outcome::Unresolved(name) => {
-                    let names = unresolved
-                        .entry((scope.path.as_str(), reference.from.as_str()))
-                        .or_default();
-                    if !names.contains(&name) {
-                        names.push(name);
-                    }
+            let (to, name) = match index.outcome(scope, reference) {
+                Outcome::Link(to) => (Some(to), None),
+                Outcome::LinkAndName(to, name) => (Some(to), Some(name)),
+                Outcome::Unresolved(name) => (None, Some(name)),
+                Outcome::Opaque(file) => {
+                    opaque.push((scope.path.clone(), file));
+                    (None, None)
                 }
-                Outcome::Nothing => {}
+                Outcome::Nothing => (None, None),
+            };
+            links.extend(
+                to.map(|to| link(LinkKind::Uses, scope, &reference.from, to, reference.line)),
+            );
+            // 모듈 수준 코드(`from` 이 빈 문자열)의 호출은 적어 둘 심볼이 없다.
+            if let Some(name) = name.filter(|_| !reference.from.is_empty()) {
+                let names = unresolved
+                    .entry((scope.path.as_str(), reference.from.as_str()))
+                    .or_default();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
             }
         }
         links.extend(index.inheritance(scope));

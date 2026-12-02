@@ -402,24 +402,34 @@ fn expand(
         Direction::Dependents => "(a:Extracted)<-[r]-(b:Extracted)",
         Direction::Dependencies => "(a:Extracted)-[r]->(b:Extracted)",
     };
-    let cypher = format!(
-        "MATCH {pattern} WHERE a.uid IN $uids AND type(r) IN $types \
-         RETURN {EDGE_RETURN}, {NODE_RETURN}"
-    );
-    let rows = store.run(
-        &cypher,
-        params([
-            ("uids", list(frontier.iter().map(|u| s(u)).collect())),
-            (
-                "types",
-                list(DEPENDENCY_TYPES.iter().map(|t| s(t)).collect()),
-            ),
-        ]),
-    )?;
-    Ok(rows
-        .iter()
-        .map(|row| step_from_row(row, repo_names))
-        .collect())
+    // 파일 단위(IMPORTS)로 닿은 파일은 어느 심볼이 걸렸는지 모른다. 그 파일의 심볼에 붙은
+    // 엔드포인트·테이블·API 호출을 파일에서 바로 이어, 파일 단위 사슬이 끊기지 않게 한다.
+    let (via_symbols, via_types) = match direction {
+        Direction::Dependents => (
+            "(a:File)-[:DEFINES]->(:Symbol)<-[r]-(b:Extracted)",
+            &["HANDLED_BY"][..],
+        ),
+        Direction::Dependencies => (
+            "(a:File)-[:DEFINES]->(:Symbol)-[r]->(b:Extracted)",
+            &["READS", "WRITES", "MAKES"][..],
+        ),
+    };
+    let mut steps = Vec::new();
+    for (pattern, types) in [(pattern, &DEPENDENCY_TYPES[..]), (via_symbols, via_types)] {
+        let cypher = format!(
+            "MATCH {pattern} WHERE a.uid IN $uids AND type(r) IN $types \
+             RETURN {EDGE_RETURN}, {NODE_RETURN}"
+        );
+        let rows = store.run(
+            &cypher,
+            params([
+                ("uids", list(frontier.iter().map(|u| s(u)).collect())),
+                ("types", list(types.iter().map(|t| s(t)).collect())),
+            ]),
+        )?;
+        steps.extend(rows.iter().map(|row| step_from_row(row, repo_names)));
+    }
+    Ok(steps)
 }
 
 /// 컬럼 대상일 때: 그 테이블을 컬럼을 모른 채 쓰는 파일들.

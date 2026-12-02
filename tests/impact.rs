@@ -334,3 +334,31 @@ fn column_impact_is_narrower_than_before_but_keeps_the_page() {
         "{n:?}"
     );
 }
+
+#[test]
+fn file_level_chains_still_reach_endpoints_and_the_frontend() {
+    // `WordService` 는 `self.db.select(…)` 로 `Db` 를 쓰지만 `Db.select` 선언이 없어 심볼로는 안 이어진다.
+    // 파일 단위(IMPORTS)로 닿은 파일의 엔드포인트와 그 뒤 FE 는 전처럼 나와야 한다.
+    let r = report(&common::fixture(), "be/utils/db.py");
+    let f = files(&r.dependents);
+    for must in [
+        "be/apis/routes/v2/word.py",
+        "fe/src/api/word.ts",
+        "fe/src/pages/WordsPage.tsx",
+    ] {
+        assert!(f.contains(&must.to_string()), "{must} 가 빠짐: {f:?}");
+    }
+    assert!(r
+        .dependents
+        .iter()
+        .any(|h| h.label == "Endpoint" && h.name == "GET /api/v2/words"));
+    // 의존하는 쪽도: import 로 닿은 파일이 읽는 컬럼이 나온다.
+    let r = report(&common::fixture(), "be/main.py");
+    assert!(
+        r.dependencies
+            .iter()
+            .any(|h| h.label == "Column" && h.name == "user.nickname"),
+        "{:?}",
+        names(&r.dependencies)
+    );
+}

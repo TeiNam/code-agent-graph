@@ -208,10 +208,9 @@ fn plain_import(node: Node, context: &Context, out: &mut PyFile) {
         add_import(out, &file);
         let local = alias
             .map(|a| text(a, context.source).to_string())
-            .or_else(|| (parts.len() == 1).then(|| parts[0].clone()));
-        if let Some(local) = local {
-            out.bindings.insert(local, Binding::Module { file });
-        }
+            .unwrap_or_else(|| parts.join("."));
+        // `import a.b` 는 `a.b` 글자 그대로 묶는다(`a.b.f()` 를 풀기 위해).
+        out.bindings.insert(local, Binding::Module { file });
     }
 }
 

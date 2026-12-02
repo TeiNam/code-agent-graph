@@ -425,3 +425,21 @@ fn broken_ts_file_still_yields_its_readable_symbols() {
     assert!(names.contains(&"ok"), "{names:?}");
     assert!(f.problems.iter().any(|p| p.what.contains("문법 오류")));
 }
+
+#[test]
+fn ts_receiver_types_do_not_leak_between_functions() {
+    let f = mini(&[
+        ("a.ts", "export class AuthService { getMe() {} }\n"),
+        (
+            "leak.ts",
+            "import { AuthService } from './a';\nexport function one(s: AuthService) { s.getMe(); }\nexport function two(s: any) { s.getMe(); }\n",
+        ),
+    ]);
+    assert_eq!(
+        link_lines(&f, "USES", "leak.ts::one"),
+        ["a.ts::AuthService", "a.ts::AuthService.getMe"]
+    );
+    assert!(link_lines(&f, "USES", "leak.ts::two").is_empty());
+    let two = f.symbols.iter().find(|s| s.name == "two").unwrap();
+    assert_eq!(two.unresolved_calls, ["getMe"]);
+}

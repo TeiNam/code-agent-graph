@@ -4,7 +4,8 @@
 //! `codegraph-kernel/src/tsjs/`, `src/resolution/frameworks/react.ts`)를 참조했다. 코드는 옮기지 않았다.
 
 use super::python_symbols::{
-    annotated_class, end_line, is_field, receiver_map, shorten, Receivers,
+    annotated_class, end_line, is_field, receiver_class, receiver_key, receiver_map, shorten,
+    Receivers,
 };
 use super::resolve::{ClassBase, FileScope, RawRef, RefKind};
 use super::tree::{children, line, named_children, text};
@@ -327,7 +328,14 @@ fn constructed_class(value: Node, source: &str) -> Option<String> {
         .map(|c| text(c, source).to_string())
 }
 
-fn collect_receivers(node: Node, source: &str, out: &mut Receivers) {
+fn collect_receivers(
+    node: Node,
+    source: &str,
+    owners: &HashMap<usize, String>,
+    scope: &str,
+    out: &mut Receivers,
+) {
+    let key = |receiver: &str| receiver_key(scope, receiver);
     let field = |name| node.child_by_field_name(name);
     let class_of = |name| {
         field(name)
@@ -338,7 +346,7 @@ fn collect_receivers(node: Node, source: &str, out: &mut Receivers) {
         "variable_declarator" => {
             let name = field("name").filter(|name| name.kind() == "identifier");
             if let (Some(name), Some(class)) = (name, class_of("type")) {
-                out.typed.push((text(name, source).to_string(), class));
+                out.typed.push((key(text(name, source)), class));
             }
         }
         "required_parameter" | "optional_parameter" => {
@@ -350,31 +358,34 @@ fn collect_receivers(node: Node, source: &str, out: &mut Receivers) {
                     .iter()
                     .any(|c| matches!(c.kind(), "accessibility_modifier" | "readonly"));
                 if is_property {
-                    out.typed.push((format!("this.{name}"), class.clone()));
+                    out.typed
+                        .push((key(&format!("this.{name}")), class.clone()));
                 }
-                out.typed.push((name.to_string(), class));
+                out.typed.push((key(name), class));
             }
         }
         "public_field_definition" => {
             if let (Some(name), Some(class)) = (field("name"), class_of("type")) {
                 out.typed
-                    .push((format!("this.{}", text(name, source)), class));
+                    .push((key(&format!("this.{}", text(name, source))), class));
             }
         }
         "assignment_expression" => {
             let receiver = field("left").and_then(|left| receiver_text(left, source));
             if let (Some(receiver), Some(right)) = (receiver, field("right")) {
                 if let Some(class) = constructed_class(right, source) {
-                    out.typed.push((receiver.to_string(), class));
+                    out.typed.push((key(receiver), class));
                 } else if let Some(other) = receiver_text(right, source) {
-                    out.aliases.push((receiver.to_string(), other.to_string()));
+                    out.aliases.push((key(receiver), key(other)));
                 }
             }
         }
         _ => {}
     }
+    // 선언 자신(`const svc = new Svc()`)은 바깥 범위에, 그 아래는 이 심볼의 범위에 적는다.
+    let inner = owners.get(&node.id()).map(String::as_str).unwrap_or(scope);
     for child in children(node) {
-        collect_receivers(child, source, out);
+        collect_receivers(child, source, owners, inner, out);
     }
 }
 
@@ -382,7 +393,7 @@ fn collect_receivers(node: Node, source: &str, out: &mut Receivers) {
 
 struct Walk<'a> {
     source: &'a str,
-    // shortcut: 함수별 범위를 보지 않는다(다른 함수의 같은 이름 매개변수에 타입이 옮는다), 틀린 연결이 보이면 함수 단위로 나눈다
+    /// `receiver_key` → 클래스 이름
     receivers: HashMap<String, String>,
     owners: &'a HashMap<usize, String>,
 }
@@ -442,14 +453,14 @@ fn member(node: Node, walk: &Walk, from: &str, out: &mut Vec<RawRef>) {
     let is_call = callee
         .parent()
         .is_some_and(|call| call.kind() == "call_expression" && is_field(call, "function", callee));
-    let typed = walk.receivers.get(receiver);
+    let typed = receiver_class(&walk.receivers, from, receiver);
     let is_simple = matches!(object.kind(), "identifier" | "this");
     let kind = match (typed, object.kind()) {
         (Some(class), _) => is_call.then(|| RefKind::Typed {
             class: class.clone(),
             name,
         }),
-        (None, "this") => Some(RefKind::SelfMember { name }),
+        (None, "this") => Some(RefKind::SelfMember { name, is_call }),
         (None, "identifier") => Some(RefKind::Member {
             object: receiver.to_string(),
             name,
@@ -535,7 +546,7 @@ pub(super) fn scope(root: Node, source: &str, path: &str) -> Declared {
         }
     }
     let mut found = Receivers::default();
-    collect_receivers(root, source, &mut found);
+    collect_receivers(root, source, &builder.owners, "", &mut found);
     let walk = Walk {
         source,
         receivers: receiver_map(&found),

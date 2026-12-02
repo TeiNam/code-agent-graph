@@ -478,3 +478,65 @@ fn korean_names_and_long_signatures_are_safe() {
     assert_eq!(s.name, "합계");
     assert_eq!(s.signature.chars().count(), SIGNATURE_MAX_CHARS + 1); // 잘린 200자 + '…'
 }
+
+#[test]
+fn receiver_types_do_not_leak_between_functions() {
+    let f = mini(&[
+        ("db.py", "class Database:\n    def query(self):\n        pass\n"),
+        (
+            "g.py",
+            "from db import Database\n\nSHARED = Database()\n\ndef one(db: Database):\n    db.query()\n\ndef two(db):\n    db.query()\n\ndef three():\n    SHARED.query()\n",
+        ),
+    ]);
+    assert_eq!(
+        link_lines(&f, "USES", "g.py::one"),
+        ["db.py::Database", "db.py::Database.query"]
+    );
+    assert!(link_lines(&f, "USES", "g.py::two").is_empty());
+    let two = f.symbols.iter().find(|s| s.name == "two").unwrap();
+    assert_eq!(two.unresolved_calls, ["query"]);
+    // 모듈 수준에서 만든 객체는 그 파일의 함수 어디서나 타입을 안다.
+    assert_eq!(
+        link_lines(&f, "USES", "g.py::three"),
+        ["db.py::Database.query"]
+    );
+}
+
+#[test]
+fn dotted_import_member_calls_resolve() {
+    let f = mini(&[
+        ("a/__init__.py", ""),
+        ("a/b.py", "def f():\n    pass\n"),
+        ("c.py", "import a.b\n\ndef caller():\n    a.b.f()\n"),
+    ]);
+    assert_eq!(link_lines(&f, "USES", "c.py::caller"), ["a/b.py::f"]);
+}
+
+#[test]
+fn template_method_and_singleton_calls_are_kept_by_name() {
+    let f = mini(&[
+        (
+            "base.py",
+            "class Base:\n    def run(self):\n        self.hook()\n        return self.state\n",
+        ),
+        (
+            "db.py",
+            "class Database:\n    def query(self):\n        pass\n\nDB = Database()\n",
+        ),
+        (
+            "use.py",
+            "from db import DB\n\ndef use_db():\n    return DB.query()\n",
+        ),
+    ]);
+    let calls = |name: &str| {
+        f.symbols
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .unresolved_calls
+            .clone()
+    };
+    assert_eq!(calls("Base.run"), ["hook"]);
+    assert_eq!(calls("use_db"), ["query"]);
+    assert_eq!(link_lines(&f, "USES", "use.py::use_db"), ["db.py::DB"]);
+}
