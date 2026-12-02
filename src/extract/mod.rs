@@ -11,6 +11,7 @@ pub mod sql;
 mod tree;
 pub mod typescript;
 mod typescript_calls;
+mod typescript_commonjs;
 mod typescript_symbols;
 
 use crate::model::{KnownTables, RepoFacts, Schema};
@@ -19,7 +20,8 @@ use ignore::WalkBuilder;
 use std::path::Path;
 
 /// 추출 대상 확장자.
-pub const SOURCE_EXTENSIONS: [&str; 5] = ["py", "ts", "tsx", "rs", "sql"];
+pub const SOURCE_EXTENSIONS: [&str; 9] =
+    ["py", "ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "sql"];
 
 /// `.gitignore` 에 없어도 항상 건너뛰는 폴더.
 const SKIPPED_DIRS: [&str; 5] = ["node_modules", ".venv", "venv", "__pycache__", "target"];

@@ -1,8 +1,9 @@
-//! TypeScript 추출기: axios·fetch 호출과 import.
+//! TypeScript·JavaScript 추출기: axios·fetch 호출과 import.
 
 use super::resolve::{resolve, Binding, FileScope};
 use super::tree::{children, line, load, named_children, text};
 use super::typescript_calls::{api_calls, Argument, Callee, RawCall};
+use super::typescript_commonjs as commonjs;
 use super::typescript_symbols::{scope, Declared};
 use crate::model::{Problem, ProblemKind, RepoFacts};
 use std::collections::{BTreeSet, HashMap};
@@ -10,10 +11,26 @@ use std::path::Path;
 use tree_sitter::Node;
 
 const HTTP_METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
-const MODULE_SUFFIXES: [&str; 5] = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
+const MODULE_SUFFIXES: [&str; 11] = [
+    "",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    "/index.ts",
+    "/index.tsx",
+    "/index.js",
+    "/index.jsx",
+];
+/// 이 추출기가 읽는 확장자.
+const SCRIPT_EXTENSIONS: [&str; 6] = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
+/// 사람이 쓴 소스가 아닌 묶음 파일.
+const MINIFIED_SUFFIX: &str = ".min.js";
 /// 풀리지 않으면 외부 패키지가 아니라 "놓친 import" 로 보고할 접두.
 const ALIAS_PREFIXES: [&str; 5] = ["./", "../", "@/", "~/", "src/"];
-/// ESM 식으로 적은 확장자. 실제 파일은 `.ts`·`.tsx` 다.
+/// ESM 식으로 적은 확장자. 그 파일이 없으면 실제 파일은 `.ts`·`.tsx` 다.
 const EMITTED_EXTENSIONS: [&str; 2] = [".js", ".jsx"];
 /// 코드가 아닌 import. 풀리지 않아도 놓친 것이 아니다.
 const ASSET_EXTENSIONS: [&str; 16] = [
@@ -46,6 +63,8 @@ pub(super) struct TsFile {
     pub problems: Vec<Problem>,
     /// `import * as ns` / `export * as ns from` 의 ns → 파일
     pub namespaces: HashMap<String, String>,
+    /// `const x = require('./a')` 의 x → 파일
+    pub requires: HashMap<String, String>,
     /// `export * from './x'` 로 통째로 재내보내는 파일.
     pub star_sources: Vec<String>,
     pub dynamic_imports: Vec<String>,
@@ -53,15 +72,24 @@ pub(super) struct TsFile {
     pub scope: FileScope,
 }
 
-struct Context<'a> {
-    source: &'a str,
+pub(super) struct Context<'a> {
+    pub source: &'a str,
     files: &'a BTreeSet<&'a str>,
     /// 심볼을 시작하는 노드의 id → 심볼 이름.
     owners: &'a HashMap<usize, String>,
 }
 
-/// 파일의 import 를 해석기가 아는 모양으로 옮긴다.
-fn file_scope(file: &TsFile) -> FileScope {
+/// 파일의 import 를 해석기가 아는 모양으로 옮긴다. `defaults` 는 기본 내보내기가 있는 파일들.
+fn file_scope(file: &TsFile, defaults: &BTreeSet<&str>) -> FileScope {
+    // `require` 로 받은 것은 저쪽이 `module.exports = X` 면 X, 아니면 모듈 전체다.
+    let required = file.requires.iter().map(|(local, source)| {
+        let file = source.clone();
+        let binding = match defaults.contains(source.as_str()) {
+            true => Binding::Default { file },
+            false => Binding::Module { file },
+        };
+        (local.clone(), binding)
+    });
     let imported = file.bindings.iter().map(|(local, (source, imported))| {
         let file = source.clone();
         let binding = match imported {
@@ -79,7 +107,7 @@ fn file_scope(file: &TsFile) -> FileScope {
         .map(|(local, file)| (local.clone(), Binding::Module { file: file.clone() }));
     FileScope {
         path: file.path.clone(),
-        bindings: imported.chain(namespaces).collect(),
+        bindings: imported.chain(namespaces).chain(required).collect(),
         star_sources: file.star_sources.clone(),
         default_export: file.default_export.clone(),
         dynamic_imports: file.dynamic_imports.clone(),
@@ -90,7 +118,12 @@ fn file_scope(file: &TsFile) -> FileScope {
 pub fn extract(root: &Path, files: &[String]) -> RepoFacts {
     let ts_files: Vec<&String> = files
         .iter()
-        .filter(|f| f.ends_with(".ts") || f.ends_with(".tsx"))
+        .filter(|f| {
+            SCRIPT_EXTENSIONS
+                .iter()
+                .any(|extension| f.ends_with(extension))
+        })
+        .filter(|f| !f.ends_with(MINIFIED_SUFFIX))
         .collect();
     let file_set: BTreeSet<&str> = ts_files.iter().map(|f| f.as_str()).collect();
     let parsed: Vec<TsFile> = ts_files
@@ -98,7 +131,12 @@ pub fn extract(root: &Path, files: &[String]) -> RepoFacts {
         .map(|file| parse_file(root, file, &file_set))
         .collect();
     let (calls, call_problems) = api_calls(&parsed);
-    let resolved = resolve(parsed.iter().map(file_scope).collect());
+    let defaults: BTreeSet<&str> = parsed
+        .iter()
+        .filter(|f| f.default_export.is_some())
+        .map(|f| f.path.as_str())
+        .collect();
+    let resolved = resolve(parsed.iter().map(|f| file_scope(f, &defaults)).collect());
     RepoFacts {
         symbols: resolved.symbols,
         links: resolved.links,
@@ -120,10 +158,11 @@ pub fn extract(root: &Path, files: &[String]) -> RepoFacts {
 }
 
 fn parse_file(root: &Path, file: &str, files: &BTreeSet<&str>) -> TsFile {
-    let language = if file.ends_with(".tsx") {
-        tree_sitter_typescript::LANGUAGE_TSX.into()
-    } else {
+    // JavaScript 는 TSX 문법으로 읽는다(JSX 를 `.js` 에 쓰는 코드가 많다).
+    let language = if file.ends_with(".ts") {
         tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+    } else {
+        tree_sitter_typescript::LANGUAGE_TSX.into()
     };
     let empty = TsFile {
         path: file.to_string(),
@@ -156,6 +195,7 @@ fn visit(node: Node, context: &Context, function: &str, out: &mut TsFile) {
         "import_statement" => return import_statement(node, context, out),
         "export_statement" => export_statement(node, context, out),
         "variable_declarator" => declarator(node, context, out),
+        "expression_statement" => commonjs::exports(node, context, out),
         "call_expression" => call(node, context, function, out),
         _ => {}
     }
@@ -315,7 +355,7 @@ fn looks_local(files: &BTreeSet<&str>, specifier: &str) -> bool {
 }
 
 /// import 를 기록하고 푼 파일을 돌려준다. 레포 안을 가리키는데 못 풀면 `Problem` 을 남긴다.
-fn record_import(
+pub(super) fn record_import(
     node: Node,
     specifier: &str,
     context: &Context,
@@ -475,7 +515,11 @@ fn call(node: Node, context: &Context, function: &str, out: &mut TsFile) {
         function: function.to_string(),
         line: line(node),
     };
-    if callee.kind() == "import" {
+    if text(callee, context.source) == "require" {
+        if let Some(specifier) = first.and_then(|a| literal(a, context.source)) {
+            commonjs::require(node, &specifier, context, out);
+        }
+    } else if callee.kind() == "import" {
         // 동적 import: `lazy(() => import('./pages/X'))`
         if let Some(specifier) = first.and_then(|a| literal(a, context.source)) {
             let imported = record_import(node, &specifier, context, out);

@@ -9,6 +9,7 @@ use super::python_symbols::{
 };
 use super::resolve::{ClassBase, FileScope, RawRef, RefKind};
 use super::tree::{children, line, named_children, text};
+use super::typescript_commonjs::{self as commonjs, export_assignment, ExportTarget};
 use crate::model::{SymbolFact, SymbolKind, SIGNATURE_MAX_CHARS};
 use std::collections::{BTreeSet, HashMap};
 use tree_sitter::Node;
@@ -183,6 +184,7 @@ impl Builder<'_> {
             "lexical_declaration" | "variable_declaration" => {
                 return self.variables(node, statement, exported)
             }
+            "expression_statement" => return self.exported_function(node),
             "interface_declaration" => ("interface", SymbolKind::Interface),
             "type_alias_declaration" => ("type", SymbolKind::TypeAlias),
             "enum_declaration" => ("enum", SymbolKind::Enum),
@@ -197,6 +199,22 @@ impl Builder<'_> {
         }
         let signature = format!("{} {name}", keyword.0);
         self.add(node, statement, name, keyword.1, &signature, exported);
+    }
+
+    /// `exports.f = (…) => …`, `module.exports.f = function (…) {…}`
+    fn exported_function(&mut self, statement: Node) {
+        let Some((ExportTarget::Named(name), assignment, value)) =
+            export_assignment(statement, self.source)
+        else {
+            return;
+        };
+        if let Some((function, _)) = callable(value, self.source) {
+            let signature = self
+                .slice(assignment.start_byte(), head_end(function))
+                .to_string();
+            let kind = self.callable_kind(&name);
+            self.add(assignment, statement, name, kind, &signature, true);
+        }
     }
 
     fn class(&mut self, node: Node, statement: Node, exported: bool) {
@@ -283,7 +301,7 @@ impl Builder<'_> {
     }
 }
 
-/// `export { a, b as c }`, `export default a` 로 내보낸 이 파일의 이름.
+/// `export { a, b as c }`, `export default a`, `module.exports = { a }` 로 내보낸 이 파일의 이름.
 fn exported_names(root: Node, source: &str) -> BTreeSet<String> {
     named_children(root)
         .into_iter()
@@ -300,6 +318,12 @@ fn exported_names(root: Node, source: &str) -> BTreeSet<String> {
             listed.chain(default).collect::<Vec<_>>()
         })
         .map(|name| text(name, source).to_string())
+        .chain(
+            named_children(root)
+                .into_iter()
+                .flat_map(|statement| commonjs::exported_names(statement, source))
+                .map(str::to_string),
+        )
         .collect()
 }
 
@@ -495,6 +519,7 @@ fn references(node: Node, walk: &Walk, from: &str, out: &mut Vec<RawRef>) {
         // 부모 클래스는 `EXTENDS` 로 나간다.
         "import_statement" | "export_clause" | "class_heritage" | "extends_type_clause" => return,
         "export_statement" if node.child_by_field_name("source").is_some() => return,
+        "expression_statement" if commonjs::is_name_list(node, walk.source) => return,
         "member_expression" => return member(node, walk, from, out),
         // `ns.Type`, `<ns.Foo />`
         "nested_type_identifier" | "nested_identifier" => {
@@ -523,11 +548,20 @@ fn references(node: Node, walk: &Walk, from: &str, out: &mut Vec<RawRef>) {
     }
 }
 
+fn has_jsx(node: Node) -> bool {
+    node.kind().starts_with("jsx_") || children(node).into_iter().any(has_jsx)
+}
+
+/// PascalCase 함수를 컴포넌트로 볼 파일인가: `.tsx`·`.jsx`, 그리고 JSX 를 쓰는 `.js`.
+fn is_component_file(root: Node, path: &str) -> bool {
+    path.ends_with(".tsx") || path.ends_with(".jsx") || (path.ends_with(".js") && has_jsx(root))
+}
+
 /// 파일 하나의 심볼·상속·아직 안 풀린 참조. import 로 묶인 이름은 부르는 쪽이 채운다.
 pub(super) fn scope(root: Node, source: &str, path: &str) -> Declared {
     let mut builder = Builder {
         source,
-        is_tsx: path.ends_with(".tsx"),
+        is_tsx: is_component_file(root, path),
         exported_names: exported_names(root, source),
         scope: FileScope {
             path: path.to_string(),
