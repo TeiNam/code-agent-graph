@@ -2,7 +2,7 @@ mod common;
 
 use real_graph::extract::sql::{known_tables, read_schema};
 use real_graph::extract::{python, walk};
-use real_graph::model::{Confidence, ProblemKind, RepoFacts};
+use real_graph::model::{Confidence, ProblemKind, RepoFacts, SIGNATURE_MAX_CHARS};
 
 fn facts(dir: &tempfile::TempDir) -> RepoFacts {
     let root = common::app_root(dir).join("be");
@@ -61,7 +61,7 @@ fn raw_sql_becomes_column_level_reads() {
         .unwrap();
     assert_eq!(
         (u.table.as_str(), u.function.as_str(), u.write),
-        ("user", "get_me", false)
+        ("user", "AuthService.get_me", false)
     );
     assert_eq!(u.columns, ["user_id", "nickname"]);
 }
@@ -77,15 +77,18 @@ fn helper_calls_become_table_uses() {
             .clone()
     };
     assert_eq!(
-        (of("add").write, of("add").columns),
+        (of("WordService.add").write, of("WordService.add").columns),
         (true, vec!["text".to_string(), "user_id".to_string()])
     );
     assert_eq!(
-        (of("list_words").write, of("list_words").columns.is_empty()),
+        (
+            of("WordService.list_words").write,
+            of("WordService.list_words").columns.is_empty()
+        ),
         (false, true)
     );
-    assert_eq!(of("remove").columns, ["word_id"]);
-    assert!(!f.table_uses.iter().any(|u| u.function == "log"));
+    assert_eq!(of("WordService.remove").columns, ["word_id"]);
+    assert!(!f.table_uses.iter().any(|u| u.function == "WordService.log"));
 }
 
 #[test]
@@ -287,4 +290,191 @@ fn table_named_inside_an_interpolation_is_linked_with_low_confidence() {
     ]);
     assert_eq!(uses(&f), [("user".to_string(), vec![], Confidence::Low)]);
     assert!(f.problems.is_empty(), "{:?}", f.problems);
+}
+
+// ---- 심볼 ----
+
+const SVC: &str = "\
+from base import Base
+from auth import AuthService
+import helpers
+
+MAX_ROWS = 100
+
+def helper(n):
+    \"\"\"행 수를 더한다.
+
+    자세한 설명.\"\"\"
+    return n + MAX_ROWS
+
+class Report(Base):
+    def __init__(self, auth: AuthService):
+        self.auth = auth
+        self.own = AuthService()
+
+    async def build(self, user_id, repo):
+        self.auth.get_me(user_id)
+        self.own.get_me(user_id)
+        self.ping()
+        helper(1)
+        helpers.fmt(user_id)
+        repo.save(user_id)
+
+    def _private(self):
+        pass
+";
+
+fn svc_app() -> RepoFacts {
+    mini(&[
+        ("svc.py", SVC),
+        (
+            "base.py",
+            "class Base:\n    def ping(self):\n        pass\n",
+        ),
+        (
+            "auth.py",
+            "class AuthService:\n    def get_me(self, user_id):\n        pass\n",
+        ),
+        ("helpers.py", "def fmt(x):\n    return x\n"),
+    ])
+}
+
+/// `파일::심볼`(모듈 수준이면 `파일::`)에서 나가는 관계의 대상, 정렬.
+fn link_lines(f: &RepoFacts, kind: &str, from: &str) -> Vec<String> {
+    let mut found: Vec<String> = f
+        .links
+        .iter()
+        .filter(|l| l.kind.as_str() == kind && format!("{}::{}", l.file, l.from) == from)
+        .map(|l| format!("{}::{}", l.to_file, l.to))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn python_symbols_have_kind_signature_range_and_doc() {
+    let f = svc_app();
+    let got: Vec<_> = f
+        .symbols
+        .iter()
+        .filter(|s| s.file == "svc.py")
+        .map(|s| (s.name.as_str(), s.kind.as_str(), s.line, s.exported))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("MAX_ROWS", "constant", 5, true),
+            ("helper", "function", 7, true),
+            ("Report", "class", 13, true),
+            ("Report.__init__", "method", 14, false),
+            ("Report.build", "method", 18, true),
+            ("Report._private", "method", 26, false)
+        ]
+    );
+    let helper = f.symbols.iter().find(|s| s.name == "helper").unwrap();
+    assert_eq!(
+        (
+            helper.signature.as_str(),
+            helper.doc.as_str(),
+            helper.end_line
+        ),
+        ("def helper(n)", "행 수를 더한다.", 11)
+    );
+    let build = f.symbols.iter().find(|s| s.name == "Report.build").unwrap();
+    assert_eq!(
+        (build.signature.as_str(), build.parent.as_str()),
+        ("async def build(self, user_id, repo)", "Report")
+    );
+    assert_eq!(build.unresolved_calls, ["save"]);
+    let constant = f.symbols.iter().find(|s| s.name == "MAX_ROWS").unwrap();
+    assert_eq!(constant.signature, "MAX_ROWS = 100");
+}
+
+#[test]
+fn python_references_resolve_by_the_spec_rules() {
+    let f = svc_app();
+    assert_eq!(
+        link_lines(&f, "USES", "svc.py::Report.build"),
+        [
+            "auth.py::AuthService.get_me", // 규칙 6: 매개변수 표기와 생성자 대입
+            "base.py::Base.ping",          // 규칙 4: 상속
+            "helpers.py::fmt",             // 규칙 3
+            "svc.py::helper",              // 규칙 1
+        ]
+    );
+    assert_eq!(
+        link_lines(&f, "USES", "svc.py::helper"),
+        ["svc.py::MAX_ROWS"]
+    );
+    assert_eq!(
+        link_lines(&f, "EXTENDS", "svc.py::Report"),
+        ["base.py::Base"]
+    );
+    assert!(f.opaque_imports.is_empty(), "{:?}", f.opaque_imports);
+}
+
+#[test]
+fn constructed_receivers_star_and_dynamic_imports() {
+    let f = mini(&[
+        ("a.py", "class A:\n    def run(self):\n        pass\n\ndef f():\n    pass\n"),
+        ("barrel.py", "from a import *\n"),
+        (
+            "b.py",
+            "import importlib\nimport a\nfrom barrel import f\n\ndef go(x: 'Optional[a.A]'):\n    a.A().run()\n    f()\n    x.run()\n    return a\n\nmod = importlib.import_module(\"barrel\")\n",
+        ),
+    ]);
+    assert_eq!(
+        link_lines(&f, "USES", "b.py::go"),
+        ["a.py::A", "a.py::A.run", "a.py::f"]
+    );
+    assert_eq!(
+        f.star_reexports,
+        [("barrel.py".to_string(), "a.py".to_string())]
+    );
+    assert_eq!(
+        f.opaque_imports,
+        [
+            ("b.py".to_string(), "a.py".to_string()),
+            ("b.py".to_string(), "barrel.py".to_string())
+        ]
+    );
+}
+
+#[test]
+fn table_uses_and_handlers_name_their_symbol() {
+    let f = mini(&[
+        ("schema.sql", USER_DDL),
+        (
+            "svc.py",
+            "class Svc:\n    def load(self, db):\n        return db.run(\"SELECT email FROM user\")\n\nTOP = db.run(\"SELECT email FROM user\")\n",
+        ),
+    ]);
+    let who: Vec<_> = f.table_uses.iter().map(|u| u.function.as_str()).collect();
+    assert_eq!(who, ["Svc.load", ""]);
+}
+
+#[test]
+fn broken_file_still_yields_its_readable_symbols() {
+    let f = mini(&[(
+        "svc.py",
+        "def ok():\n    pass\n\ndef broken(:\n    pass\n\ndef also_ok():\n    pass\n",
+    )]);
+    let names: Vec<_> = f.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert!(
+        names.contains(&"ok") && names.contains(&"also_ok"),
+        "{names:?}"
+    );
+    assert!(f.problems.iter().any(|p| p.what.contains("문법 오류")));
+}
+
+#[test]
+fn korean_names_and_long_signatures_are_safe() {
+    let params = (0..60)
+        .map(|i| format!("매개변수{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let f = mini(&[("svc.py", &format!("def 합계({params}):\n    pass\n"))]);
+    let s = &f.symbols[0];
+    assert_eq!(s.name, "합계");
+    assert_eq!(s.signature.chars().count(), SIGNATURE_MAX_CHARS + 1); // 잘린 200자 + '…'
 }

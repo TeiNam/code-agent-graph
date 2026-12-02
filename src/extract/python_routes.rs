@@ -1,6 +1,7 @@
 //! FastAPI 라우터 접두를 파일을 넘어 이어 붙여 엔드포인트 경로를 만든다.
 
-use super::python::{route_problem, Binding, PyFile};
+use super::python::{route_problem, PyFile};
+use super::resolve::Binding;
 use crate::model::{normalize_path, EndpointFact, Problem, ProblemKind};
 use std::collections::HashMap;
 
@@ -100,7 +101,7 @@ impl<'a> Routers<'a> {
         if let Some((module, name)) = expression.split_once('.') {
             return match current.bindings.get(module)? {
                 Binding::Module { file } => self.resolve(file, name, depth + 1),
-                Binding::Symbol { .. } => None,
+                Binding::Symbol { .. } | Binding::Default { .. } => None,
             };
         }
         if current.routers.iter().any(|(name, _)| name == expression) {
@@ -108,7 +109,7 @@ impl<'a> Routers<'a> {
         }
         match current.bindings.get(expression)? {
             Binding::Symbol { file, name } => self.resolve(file, name, depth + 1),
-            Binding::Module { .. } => None,
+            Binding::Module { .. } | Binding::Default { .. } => None,
         }
     }
 

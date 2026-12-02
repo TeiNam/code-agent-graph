@@ -2,6 +2,7 @@
 
 pub mod python;
 mod python_routes;
+mod python_symbols;
 pub mod resolve;
 pub mod sql;
 mod tree;

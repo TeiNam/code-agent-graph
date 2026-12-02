@@ -1,6 +1,8 @@
 //! Python 추출기: FastAPI 엔드포인트, import, SQL 문자열, DB 헬퍼 호출.
 
 use super::python_routes::{endpoints, Include, Route};
+use super::python_symbols::{scope, symbol_name};
+use super::resolve::{resolve, Binding, FileScope};
 use super::sql::{analyze_dynamic_sql, analyze_sql, is_sql, names_a_table};
 use super::tree::{children, line, load, named_children, text};
 use crate::model::{Confidence, KnownTables, Problem, ProblemKind, RepoFacts, TableUse};
@@ -11,12 +13,8 @@ use tree_sitter::Node;
 const HTTP_METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 const HELPER_METHODS: [&str; 4] = ["select", "insert", "update", "delete"];
 
-/// import 로 묶인 이름이 가리키는 것.
-#[derive(Debug, Clone)]
-pub(super) enum Binding {
-    Symbol { file: String, name: String },
-    Module { file: String },
-}
+/// 동적 import 함수. 첫 인자가 모듈 경로 문자열이다.
+const DYNAMIC_IMPORTERS: [&str; 3] = ["importlib.import_module", "import_module", "__import__"];
 
 /// 파일 하나에서 읽은 것.
 #[derive(Debug, Default)]
@@ -30,6 +28,11 @@ pub(super) struct PyFile {
     pub routes: Vec<Route>,
     pub uses: Vec<TableUse>,
     pub problems: Vec<Problem>,
+    /// `from x import *` 로 통째로 가져온 파일.
+    pub star_sources: Vec<String>,
+    pub dynamic_imports: Vec<String>,
+    /// 심볼·상속·아직 안 풀린 참조.
+    pub scope: FileScope,
 }
 
 struct Context<'a> {
@@ -54,6 +57,7 @@ pub fn extract(root: &Path, files: &[String], known: &KnownTables) -> RepoFacts 
                 let mut out = PyFile {
                     path: file.to_string(),
                     problems: problem.into_iter().collect(),
+                    scope: scope(tree.root_node(), &source, file),
                     ..PyFile::default()
                 };
                 visit(tree.root_node(), &context, "", &mut out);
@@ -71,7 +75,23 @@ pub fn extract(root: &Path, files: &[String], known: &KnownTables) -> RepoFacts 
 
 fn to_facts(parsed: Vec<PyFile>) -> RepoFacts {
     let (found, route_problems) = endpoints(&parsed);
+    let resolved = resolve(
+        parsed
+            .iter()
+            .map(|f| FileScope {
+                path: f.path.clone(),
+                bindings: f.bindings.clone(),
+                star_sources: f.star_sources.clone(),
+                dynamic_imports: f.dynamic_imports.clone(),
+                ..f.scope.clone()
+            })
+            .collect(),
+    );
     RepoFacts {
+        symbols: resolved.symbols,
+        links: resolved.links,
+        opaque_imports: resolved.opaque_imports,
+        star_reexports: resolved.star_reexports,
         files: parsed.iter().map(|f| f.path.clone()).collect(),
         imports: parsed
             .iter()
@@ -99,19 +119,16 @@ fn visit(node: Node, context: &Context, function: &str, out: &mut PyFile) {
         "binary_operator" if sql_string(node, context, function, out) => return,
         "assignment" => router_assignment(node, context, out),
         "call" => {
+            dynamic_import(node, context, out);
             include_call(node, context, out);
             helper_call(node, context, function, out);
         }
         "decorated_definition" => routes(node, context, out),
         _ => {}
     }
-    let inner = if node.kind() == "function_definition" {
-        node.child_by_field_name("name")
-            .map(|name| text(name, context.source))
-            .unwrap_or(function)
-    } else {
-        function
-    };
+    // `function` 은 감싸는 심볼 이름이다(모듈 수준이면 빈 문자열).
+    let owned = symbol_name(node, context.source);
+    let inner = owned.as_deref().unwrap_or(function);
     for child in children(node) {
         visit(child, context, inner, out);
     }
@@ -207,6 +224,10 @@ fn from_import(node: Node, context: &Context, out: &mut PyFile) {
     let module = module_file(context.files, &base);
     if let Some(file) = &module {
         add_import(out, file);
+        let is_star = children(node).iter().any(|c| c.kind() == "wildcard_import");
+        if is_star && *file != out.path {
+            out.star_sources.push(file.clone());
+        }
     }
     let mut found_submodule = false;
     let mut cursor = node.walk();
@@ -235,6 +256,29 @@ fn from_import(node: Node, context: &Context, out: &mut PyFile) {
     }
     if module.is_none() && !found_submodule {
         report_unresolved(node, &base, context, out);
+    }
+}
+
+/// `importlib.import_module("a.b")`, `__import__("a")`.
+fn dynamic_import(node: Node, context: &Context, out: &mut PyFile) {
+    let callee = node
+        .child_by_field_name("function")
+        .map(|f| text(f, context.source))
+        .unwrap_or("");
+    if !DYNAMIC_IMPORTERS.contains(&callee) {
+        return;
+    }
+    let (positional, _) = arguments(node, context.source);
+    let Some(module) = positional
+        .first()
+        .and_then(|first| string_value(*first, context.source))
+    else {
+        return;
+    };
+    let parts: Vec<String> = module.split('.').map(str::to_string).collect();
+    if let Some(file) = module_file(context.files, &parts).filter(|file| *file != out.path) {
+        add_import(out, &file);
+        out.dynamic_imports.push(file);
     }
 }
 
@@ -436,10 +480,16 @@ fn include_call(node: Node, context: &Context, out: &mut PyFile) {
 
 /// `@R.get("/path")` 가 붙은 함수.
 fn routes(node: Node, context: &Context, out: &mut PyFile) {
+    // 핸들러가 심볼이면 심볼 이름(`Cls.method`), 아니면(중첩 함수) 함수 이름.
     let handler = node
         .child_by_field_name("definition")
-        .and_then(|definition| definition.child_by_field_name("name"))
-        .map(|name| text(name, context.source).to_string())
+        .and_then(|definition| {
+            symbol_name(definition, context.source).or_else(|| {
+                definition
+                    .child_by_field_name("name")
+                    .map(|name| text(name, context.source).to_string())
+            })
+        })
         .unwrap_or_default();
     for decorator in children(node)
         .into_iter()
