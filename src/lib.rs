@@ -1,6 +1,7 @@
 pub mod extract;
 pub mod graph;
 pub mod impact;
+mod impact_symbols;
 pub mod index;
 pub mod mcp;
 pub mod model;

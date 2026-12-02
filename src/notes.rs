@@ -98,9 +98,17 @@ pub fn anchor_keys(store: &mut Store, app: &AppRef, target: &Target) -> Result<V
             )?;
             Ok(rows.iter().map(|row| text(&row[0])).collect())
         }
-        Target::Endpoint { .. } | Target::File { .. } | Target::Column { .. } => {
+        Target::Endpoint { .. } | Target::Column { .. } => {
             let uids = target_uids(store, app, target)?;
             akeys_of(store, &uids)
+        }
+        // 파일·심볼은 자신에게만 붙는다(탐색의 시작 집합은 그 안의 심볼·메서드까지 넓다).
+        Target::File { .. } | Target::Symbol { .. } => {
+            let own: Vec<String> = target_uids(store, app, target)?
+                .into_iter()
+                .take(1)
+                .collect();
+            akeys_of(store, &own)
         }
     }
 }

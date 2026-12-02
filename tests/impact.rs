@@ -1,6 +1,6 @@
 mod common;
 
-use real_graph::impact::{self, Hit, ImpactReport};
+use real_graph::impact::{self, Basis, Hit, ImpactReport};
 use real_graph::model::Confidence;
 
 fn report(dir: &tempfile::TempDir, raw: &str) -> ImpactReport {
@@ -134,6 +134,8 @@ fn truncation_keeps_the_nearest_hits() {
         confidence: Confidence::High,
         column_unknown: false,
         via: String::new(),
+        basis: Basis::Linked,
+        symbol_kind: String::new(),
     };
     let repo = |name: &str| RepoCoverage {
         name: name.to_string(),
@@ -169,4 +171,166 @@ fn file_hits_carry_the_line_and_function_of_the_use() {
         .unwrap();
     assert_eq!((hit.label.as_str(), hit.line), ("Symbol", Some(10)));
     assert!(impact::render(&r).contains("services/auth_service.py::AuthService.get_me:10"));
+}
+
+// ---- 심볼 ----
+
+/// `{repo}/{name}`, 정렬.
+fn names(hits: &[Hit]) -> Vec<String> {
+    let mut v: Vec<_> = hits
+        .iter()
+        .map(|h| format!("{}/{}", h.repo, h.name))
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn method_target_reaches_callers_not_whole_files() {
+    let r = report(
+        &common::fixture(),
+        "be/services/auth_service.py::AuthService.get_me",
+    );
+    let n = names(&r.dependents);
+    for must in [
+        "be/services/report_service.py::ReportService.build",
+        "be/apis/routes/v2/auth.py::get_me",
+        "fe/src/pages/Badge.tsx::useBadge", // 엔드포인트 → ApiCall → getMe → useBadge
+    ] {
+        assert!(n.contains(&must.to_string()), "{must} 가 빠짐: {n:?}");
+    }
+    // 같은 파일이지만 부르지 않는다
+    assert!(
+        !n.iter()
+            .any(|x| x.ends_with("report_service.py::summarize")),
+        "{n:?}"
+    );
+    assert_eq!(r.target, "be/services/auth_service.py::AuthService.get_me");
+    let shown = impact::render(&r);
+    assert!(
+        shown.contains("services/report_service.py::ReportService.build:15  [method]"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("이름만 일치 0 · 심볼 미상 파일 0 · 수신자 미상 호출"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn class_target_starts_from_all_its_methods() {
+    let r = report(
+        &common::fixture(),
+        "be/services/base_service.py::BaseService",
+    );
+    let n = names(&r.dependents);
+    // EXTENDS
+    assert!(
+        n.contains(&"be/services/report_service.py::ReportService".to_string()),
+        "{n:?}"
+    );
+    // OVERRIDES: 클래스가 아니라 메서드에서 출발해야 닿는다
+    let audit = r
+        .dependents
+        .iter()
+        .find(|h| h.name == "services/report_service.py::ReportService.audit")
+        .unwrap();
+    assert_eq!((audit.basis, audit.distance), (Basis::Linked, 1));
+}
+
+#[test]
+fn name_only_callers_are_shown_as_low_confidence() {
+    let dir = common::fixture();
+    std::fs::write(
+        common::app_root(&dir).join("be/services/sink.py"),
+        "class Sink:\n    def write(self, n):\n        return n\n",
+    )
+    .unwrap();
+    let r = report(&dir, "be/services/sink.py::Sink.write");
+    let hit = r
+        .dependents
+        .iter()
+        .find(|h| h.name.ends_with("ReportService.build"))
+        .unwrap();
+    assert_eq!(
+        (hit.basis, hit.confidence),
+        (Basis::NameOnly, Confidence::Low)
+    );
+    assert_eq!(r.coverage.name_only, 1);
+    assert!(impact::render(&r).contains("(이름만 일치)"));
+}
+
+#[test]
+fn opaque_importer_is_kept_as_a_file_level_hit() {
+    let importer = |r: &ImpactReport| {
+        r.dependents
+            .iter()
+            .find(|h| h.label == "File" && h.name == "services/report_service.py")
+            .unwrap()
+            .clone()
+    };
+    // 파일 대상이면 IMPORTS 로 바로 닿는다
+    let r = report(&common::fixture(), "be/services/word_service.py");
+    assert_eq!(importer(&r).basis, Basis::Linked);
+    // 심볼 대상이면 "무엇을 쓰는지 모르는 파일" 로 남는다
+    let r = report(
+        &common::fixture(),
+        "be/services/word_service.py::WordService.add",
+    );
+    let hit = importer(&r);
+    assert_eq!(
+        (hit.basis, hit.confidence),
+        (Basis::UnknownImporter, Confidence::Low)
+    );
+    assert_eq!(r.coverage.unknown_importers, 1);
+    assert!(impact::render(&r).contains("(심볼 미상)"));
+}
+
+#[test]
+fn star_reexport_carries_the_opaque_importer() {
+    let dir = common::fixture();
+    let be = common::app_root(&dir).join("be");
+    std::fs::write(
+        be.join("barrel.py"),
+        "from services.base_service import *\n",
+    )
+    .unwrap();
+    std::fs::write(
+        be.join("loader.py"),
+        "import barrel\n\ndef load(reg):\n    reg.add(barrel)\n",
+    )
+    .unwrap();
+    let r = report(&dir, "be/services/base_service.py::BaseService.audit");
+    let hit = r.dependents.iter().find(|h| h.name == "loader.py").unwrap();
+    assert_eq!(hit.basis, Basis::UnknownImporter);
+}
+
+#[test]
+fn unknown_symbol_target_is_an_error() {
+    let dir = common::fixture();
+    let (mut s, app, _) = common::indexed(&dir);
+    for raw in ["be/services/auth_service.py::nosuch", "be/nosuch.py::f"] {
+        let err = impact::parse_target(&mut s, &app, &common::app_root(&dir), raw).unwrap_err();
+        assert!(err.to_string().contains("찾지 못했습니다"), "{err}");
+    }
+}
+
+#[test]
+fn column_impact_is_narrower_than_before_but_keeps_the_page() {
+    let r = report(&common::fixture(), "user.nickname");
+    let f = files(&r.dependents);
+    assert!(
+        f.contains(&"fe/src/pages/ProfilePage.tsx".to_string()),
+        "{f:?}"
+    );
+    assert!(
+        !f.contains(&"be/services/word_service.py".to_string()),
+        "{f:?}"
+    );
+    let n = names(&r.dependents);
+    assert!(
+        !n.iter()
+            .any(|x| x.ends_with("report_service.py::summarize")),
+        "{n:?}"
+    );
 }

@@ -1,6 +1,8 @@
 //! 대상 해석과 영향 범위 탐색.
 
-use crate::graph::uid;
+use crate::graph::{symbol_name, uid};
+pub use crate::impact_symbols::Basis;
+use crate::impact_symbols::Supplements;
 use crate::index::{commit_label, problem_label};
 use crate::model::{normalize_path, Confidence, DEPENDENCY_TYPES};
 use crate::notes::NoteView;
@@ -32,6 +34,12 @@ pub enum Target {
     },
     Repo(String),
     App,
+    /// `name` 은 파일 안 이름(`Class.method`).
+    Symbol {
+        repo: String,
+        path: String,
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +53,9 @@ pub struct Hit {
     pub confidence: Confidence,
     pub column_unknown: bool,
     pub via: String,
+    pub basis: Basis,
+    /// 심볼이면 그 종류(`method`, `component` …), 아니면 빈 문자열.
+    pub symbol_kind: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +74,12 @@ pub struct Coverage {
     pub unmatched_endpoints: usize,
     pub unresolved_imports: usize,
     pub parse_failures: usize,
+    /// 이 조회에서 이름만 일치로 넣은 곳.
+    pub name_only: usize,
+    /// 이 조회에서 심볼 미상으로 넣은 파일.
+    pub unknown_importers: usize,
+    /// 앱 전체의 수신자 미상 호출 수.
+    pub unresolved_method_calls: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +101,7 @@ impl Target {
             Target::Column { table, column } => format!("{table}.{column}"),
             Target::Repo(name) => format!("repo:{name}"),
             Target::App => "app".to_string(),
+            Target::Symbol { repo, path, name } => format!("{repo}/{}", symbol_name(path, name)),
         }
     }
 }
@@ -92,6 +110,9 @@ impl Target {
 
 pub fn parse_target(store: &mut Store, app: &AppRef, cwd: &Path, raw: &str) -> Result<Target> {
     let raw = raw.trim();
+    if let Some((file, name)) = raw.split_once("::") {
+        return symbol_target(store, app, cwd, raw, file, name);
+    }
     let target = match shape_of(app, raw)? {
         Some(target) => target,
         None => match file_target(store, app, cwd, raw)? {
@@ -111,6 +132,29 @@ pub fn parse_target(store: &mut Store, app: &AppRef, cwd: &Path, raw: &str) -> R
         bail!("대상 '{raw}' 을(를) 찾지 못했습니다. search 로 이름을 확인하세요.");
     }
     Ok(target)
+}
+
+/// `파일::심볼`. 파일은 파일 대상과 같은 규칙으로 읽는다.
+fn symbol_target(
+    store: &mut Store,
+    app: &AppRef,
+    cwd: &Path,
+    raw: &str,
+    file: &str,
+    name: &str,
+) -> Result<Target> {
+    let target = match file_target(store, app, cwd, file)? {
+        Some(Target::File { repo, path }) => Some(Target::Symbol {
+            repo,
+            path,
+            name: name.to_string(),
+        }),
+        _ => None,
+    };
+    match target {
+        Some(target) if !target_uids(store, app, &target)?.is_empty() => Ok(target),
+        _ => bail!("대상 '{raw}' 을(를) 찾지 못했습니다. search 로 이름을 확인하세요."),
+    }
 }
 
 /// 모양만으로 정해지는 대상: `app`, `repo:<이름>`, `<METHOD> <경로>`.
@@ -179,7 +223,7 @@ fn repo_path(app: &AppRef, name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// 대상이 가리키는 노드들의 `uid`. 탐색의 시작 집합이다.
+/// 대상이 가리키는 노드들의 `uid`. 탐색의 시작 집합이다. 파일·심볼 대상은 자신이 맨 앞에 온다.
 pub fn target_uids(store: &mut Store, app: &AppRef, target: &Target) -> Result<Vec<String>> {
     let app_uid = ("app", s(&app.uid));
     let rows = match target {
@@ -217,6 +261,19 @@ pub fn target_uids(store: &mut Store, app: &AppRef, target: &Target) -> Result<V
             "MATCH (f:Extracted {app: $app}) WHERE f.kind IN ['File', 'Symbol'] RETURN f.uid",
             params([app_uid]),
         )?,
+        // 심볼 자신과, 클래스면 그 메서드 전부.
+        Target::Symbol { repo, path, name } => {
+            let repo = repo_path(app, repo);
+            let own = store.run(
+                "MATCH (n:Symbol {uid: $uid}) RETURN n.uid",
+                params([("uid", s(&uid(&repo, "Symbol", &symbol_name(path, name))))]),
+            )?;
+            let methods = store.run(
+                "MATCH (m:Symbol {repo: $repo, file: $file, parent: $class}) RETURN m.uid",
+                params([("repo", s(&repo)), ("file", s(path)), ("class", s(name))]),
+            )?;
+            [own, methods].concat()
+        }
     };
     Ok(rows.iter().map(|row| text(&row[0])).collect())
 }
@@ -231,8 +288,16 @@ enum Direction {
     Dependencies,
 }
 
-/// 한 단계 넓혔을 때 새로 닿은 노드 하나.
-struct Step {
+/// 닿은 노드 하나.
+#[derive(Clone)]
+pub(crate) struct Found {
+    pub(crate) uid: String,
+    pub(crate) akey: String,
+    pub(crate) hit: Hit,
+}
+
+/// 한 단계 넓혔을 때 새로 닿은 노드와, 거기로 온 길.
+pub(crate) struct Step {
     from: String,
     from_name: String,
     rel: String,
@@ -241,40 +306,86 @@ struct Step {
     /// 관계가 생긴 곳(의존하는 쪽 파일의 줄과 함수). 없으면 0 과 빈 문자열.
     edge_line: u32,
     edge_function: String,
-    uid: String,
-    akey: String,
-    hit: Hit,
+    found: Found,
+}
+
+impl Step {
+    /// 간선 없이 넣는 보충(이름만 일치·심볼 미상). 항상 확신 낮음이다.
+    pub(crate) fn supplement(from: &Found, found: &Found, rel: &str, basis: Basis) -> Step {
+        Step {
+            from: from.uid.clone(),
+            from_name: from.hit.name.clone(),
+            rel: rel.to_string(),
+            low: true,
+            edge_column_unknown: false,
+            edge_line: 0,
+            edge_function: String::new(),
+            found: Found {
+                hit: Hit {
+                    basis,
+                    ..found.hit.clone()
+                },
+                ..found.clone()
+            },
+        }
+    }
+}
+
+/// 노드 `b` 를 읽는 열. `found_of` 가 이 순서로 읽는다.
+pub(crate) const NODE_RETURN: &str =
+    "b.uid, b.kind, b.repo, b.name, b.line, b.akey, b.file, b.symbol_kind";
+const EDGE_RETURN: &str =
+    "a.uid, a.name, type(r), r.confidence, r.column_unknown, r.line, r.function";
+/// `EDGE_RETURN` 의 열 수.
+const EDGE_COLUMNS: usize = 7;
+
+pub(crate) fn found_of(row: &[Value], repo_names: &BTreeMap<String, String>) -> Found {
+    let repo_path = text(&row[2]);
+    let line = int(&row[4]) as u32;
+    Found {
+        uid: text(&row[0]),
+        akey: text(&row[5]),
+        hit: Hit {
+            repo: repo_names.get(&repo_path).cloned().unwrap_or(repo_path),
+            label: text(&row[1]),
+            name: text(&row[3]),
+            file: text(&row[6]),
+            line: (line > 0).then_some(line),
+            distance: 0,
+            confidence: Confidence::High,
+            column_unknown: false,
+            via: String::new(),
+            basis: Basis::Linked,
+            symbol_kind: text(&row[7]),
+        },
+    }
 }
 
 fn step_from_row(row: &[Value], repo_names: &BTreeMap<String, String>) -> Step {
-    let repo_path = text(&row[7]);
-    let line = int(&row[9]) as u32;
     Step {
         from: text(&row[0]),
         from_name: text(&row[1]),
         rel: text(&row[2]),
         low: text(&row[3]) == "low",
         edge_column_unknown: flag(&row[4]),
-        edge_line: int(&row[12]) as u32,
-        edge_function: text(&row[13]),
-        uid: text(&row[5]),
-        akey: text(&row[10]),
-        hit: Hit {
-            repo: repo_names.get(&repo_path).cloned().unwrap_or(repo_path),
-            label: text(&row[6]),
-            name: text(&row[8]),
-            file: text(&row[11]),
-            line: (line > 0).then_some(line),
-            distance: 0,
-            confidence: Confidence::High,
-            column_unknown: false,
-            via: String::new(),
-        },
+        edge_line: int(&row[5]) as u32,
+        edge_function: text(&row[6]),
+        found: found_of(&row[EDGE_COLUMNS..], repo_names),
     }
 }
 
-const STEP_RETURN: &str = "RETURN a.uid, a.name, type(r), r.confidence, r.column_unknown, \
-     b.uid, b.kind, b.repo, b.name, b.line, b.akey, b.file, r.line, r.function";
+/// 시작 집합의 노드들.
+fn found_nodes(
+    store: &mut Store,
+    uids: &[String],
+    repo_names: &BTreeMap<String, String>,
+) -> Result<Vec<Found>> {
+    let rows = store.run(
+        &format!("MATCH (b:Extracted) WHERE b.uid IN $uids RETURN {NODE_RETURN}"),
+        params([("uids", list(uids.iter().map(|u| s(u)).collect()))]),
+    )?;
+    Ok(rows.iter().map(|row| found_of(row, repo_names)).collect())
+}
 
 fn expand(
     store: &mut Store,
@@ -286,8 +397,10 @@ fn expand(
         Direction::Dependents => "(a:Extracted)<-[r]-(b:Extracted)",
         Direction::Dependencies => "(a:Extracted)-[r]->(b:Extracted)",
     };
-    let cypher =
-        format!("MATCH {pattern} WHERE a.uid IN $uids AND type(r) IN $types {STEP_RETURN}");
+    let cypher = format!(
+        "MATCH {pattern} WHERE a.uid IN $uids AND type(r) IN $types \
+         RETURN {EDGE_RETURN}, {NODE_RETURN}"
+    );
     let rows = store.run(
         &cypher,
         params([
@@ -313,7 +426,8 @@ fn column_unknown_users(
 ) -> Result<Vec<Step>> {
     let cypher = format!(
         "MATCH (a:Table {{app: $app, name: $table}})<-[r]-(b:Extracted) \
-         WHERE type(r) IN ['READS', 'WRITES'] AND r.column_unknown = true {STEP_RETURN}"
+         WHERE type(r) IN ['READS', 'WRITES'] AND r.column_unknown = true \
+         RETURN {EDGE_RETURN}, {NODE_RETURN}"
     );
     let rows = store.run(&cypher, params([("app", s(&app.uid)), ("table", s(table))]))?;
     Ok(rows
@@ -336,6 +450,7 @@ fn walk(
     direction: Direction,
     repo_names: &BTreeMap<String, String>,
     extra_first: Vec<Step>,
+    supplements: Option<&Supplements>,
 ) -> Result<Walk> {
     let mut reached: Reached = start.iter().map(|u| (u.clone(), (false, false))).collect();
     let mut result = Walk {
@@ -355,50 +470,67 @@ fn walk(
         steps.append(&mut extra);
         frontier = Vec::new();
         for step in steps {
-            if reached.contains_key(&step.uid) {
+            let Found { uid, akey, hit } = step.found;
+            if reached.contains_key(&uid) {
                 continue;
             }
             let (parent_low, parent_unknown) = reached.get(&step.from).copied().unwrap_or_default();
             let low = parent_low || step.low;
             let unknown = parent_unknown || step.edge_column_unknown;
-            reached.insert(step.uid.clone(), (low, unknown));
-            frontier.push(step.uid);
-            result.akeys.push(step.akey);
+            reached.insert(uid.clone(), (low, unknown));
             // 의존하는 파일·심볼은 그 사용처의 줄을, 파일은 함수도 보여 준다.
-            let is_user = matches!(step.hit.label.as_str(), "File" | "Symbol");
+            let is_user = matches!(hit.label.as_str(), "File" | "Symbol");
             let is_use_site = direction == Direction::Dependents && is_user;
             let place = match step.edge_function.as_str() {
                 "" => String::new(),
-                function if is_use_site && step.hit.label == "File" => format!(" ({function})"),
+                function if is_use_site && hit.label == "File" => format!(" ({function})"),
                 _ => String::new(),
             };
             let line = if is_use_site && step.edge_line > 0 {
                 Some(step.edge_line)
             } else {
-                step.hit.line
+                hit.line
             };
-            result.hits.push(Hit {
-                distance,
-                line,
-                confidence: if low {
-                    Confidence::Low
-                } else {
-                    Confidence::High
+            let found = Found {
+                uid,
+                akey,
+                hit: Hit {
+                    distance,
+                    line,
+                    confidence: if low {
+                        Confidence::Low
+                    } else {
+                        Confidence::High
+                    },
+                    column_unknown: unknown,
+                    via: match direction {
+                        Direction::Dependents => {
+                            format!("{} → {}{place}", step.rel, step.from_name)
+                        }
+                        Direction::Dependencies => format!("{} ← {}", step.rel, step.from_name),
+                    },
+                    ..hit
                 },
-                column_unknown: unknown,
-                via: match direction {
-                    Direction::Dependents => format!("{} → {}{place}", step.rel, step.from_name),
-                    Direction::Dependencies => format!("{} ← {}", step.rel, step.from_name),
-                },
-                ..step.hit
-            });
+            };
+            // 다음 단계에 함께 넣을 보충(이름만 일치·심볼 미상).
+            extra.extend(supplements.into_iter().flat_map(|s| s.steps(&found)));
+            frontier.push(found.uid);
+            result.akeys.push(found.akey);
+            result.hits.push(found.hit);
         }
         distance += 1;
     }
     Ok(result)
 }
 
-fn coverage(store: &mut Store, app: &AppRef, stale: Vec<String>) -> Result<Coverage> {
+fn coverage(
+    store: &mut Store,
+    app: &AppRef,
+    stale: Vec<String>,
+    dependents: &[Hit],
+    supplements: &Supplements,
+) -> Result<Coverage> {
+    let with = |basis: Basis| dependents.iter().filter(|hit| hit.basis == basis).count();
     let repos = store.run(
         "MATCH (:App {uid: $app})-[:HAS_REPO]->(r:Repo) \
          RETURN r.name, r.head_commit, r.indexed_at ORDER BY r.position",
@@ -430,6 +562,9 @@ fn coverage(store: &mut Store, app: &AppRef, stale: Vec<String>) -> Result<Cover
         unmatched_endpoints: count("UnmatchedEndpoint"),
         unresolved_imports: count("UnresolvedImport"),
         parse_failures: count("ParseFailure"),
+        name_only: with(Basis::NameOnly),
+        unknown_importers: with(Basis::UnknownImporter),
+        unresolved_method_calls: supplements.unresolved_method_calls,
     })
 }
 
@@ -446,7 +581,12 @@ pub fn impact(
         .map(|repo| (repo.path.to_string_lossy().to_string(), repo.name.clone()))
         .collect();
     let start = target_uids(store, app, target)?;
-    let unknown_users = match target {
+    let supplements = Supplements::load(store, app, &repo_names)?;
+    let around_start: Vec<Step> = found_nodes(store, &start, &repo_names)?
+        .iter()
+        .flat_map(|found| supplements.steps(found))
+        .collect();
+    let unknown_users: Vec<Step> = match target {
         Target::Column { table, .. } => column_unknown_users(store, app, table, &repo_names)?
             .into_iter()
             .map(|step| Step {
@@ -461,7 +601,8 @@ pub fn impact(
         &start,
         Direction::Dependents,
         &repo_names,
-        unknown_users,
+        unknown_users.into_iter().chain(around_start).collect(),
+        Some(&supplements),
     )?;
     let dependencies = walk(
         store,
@@ -469,14 +610,15 @@ pub fn impact(
         Direction::Dependencies,
         &repo_names,
         Vec::new(),
+        None,
     )?;
     let akeys = [dependents.akeys, dependencies.akeys].concat();
     Ok(ImpactReport {
         target: target.display(),
         notes: crate::notes::notes_around(store, app, target, &akeys)?,
+        coverage: coverage(store, app, stale, &dependents.hits, &supplements)?,
         dependents: dependents.hits,
         dependencies: dependencies.hits,
-        coverage: coverage(store, app, stale)?,
     })
 }
 
@@ -499,7 +641,17 @@ fn hit_line(hit: &Hit) -> String {
     } else {
         ""
     };
-    format!("    {place}  [{}]  {}{low}{unknown}\n", hit.label, hit.via)
+    let basis = match hit.basis {
+        Basis::Linked => "",
+        Basis::NameOnly => " (이름만 일치)",
+        Basis::UnknownImporter => " (심볼 미상)",
+    };
+    let tag = if hit.symbol_kind.is_empty() {
+        &hit.label
+    } else {
+        &hit.symbol_kind
+    };
+    format!("    {place}  [{tag}]  {}{low}{unknown}{basis}\n", hit.via)
 }
 
 fn section(title: &str, hits: &[Hit], repo_order: &[String]) -> String {
@@ -571,6 +723,10 @@ fn coverage_section(coverage: &Coverage) -> String {
         coverage.unresolved_imports,
         problem_label("ParseFailure"),
         coverage.parse_failures,
+    ));
+    out.push_str(&format!(
+        "  이름만 일치 {} · 심볼 미상 파일 {} · 수신자 미상 호출 {}\n",
+        coverage.name_only, coverage.unknown_importers, coverage.unresolved_method_calls
     ));
     out
 }
