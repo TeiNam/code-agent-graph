@@ -1,5 +1,19 @@
 {
   "name": "real-graph",
+  "version": "0.1.0",
   "description": "레포를 넘는 연결을 그래프로 기억해 연계 수정을 돕는다",
-  "version": "0.1.0"
+  "author": {
+    "name": "TeiNam",
+    "url": "https://github.com/TeiNam"
+  },
+  "keywords": [
+    "code-graph",
+    "impact-analysis",
+    "mcp",
+    "python",
+    "typescript",
+    "javascript",
+    "rust",
+    "sql"
+  ]
 }

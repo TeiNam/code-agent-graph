@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "real-graph",
+  "description": "레포를 넘는 연결(FE 호출 ↔ BE 엔드포인트 ↔ 테이블·컬럼)과 심볼 구조를 그래프로 기억해 연계 수정을 돕는다.",
+  "owner": {
+    "name": "TeiNam",
+    "url": "https://github.com/TeiNam"
+  },
+  "plugins": [
+    {
+      "name": "real-graph",
+      "description": "파일을 열지 않고 구조를 보고(outline), 고치면 따라 확인할 곳을 찾는다(impact). Python·TypeScript·JavaScript·React·Rust·SQL.",
+      "source": "./",
+      "category": "development"
+    }
+  ]
+}

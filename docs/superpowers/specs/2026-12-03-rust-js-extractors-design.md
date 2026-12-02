@@ -66,13 +66,14 @@
 ## 3단계: JavaScript / Node.js
 
 - `.js`, `.jsx`, `.mjs`, `.cjs` 를 TSX 문법으로 읽고 TypeScript 추출기를 그대로 쓴다(심볼, 클래스, JSX 컴포넌트,
-  훅, axios·fetch 호출, ESM import/export). `.jsx` 와 `.js` 의 PascalCase 함수는 JSX 를 돌려줄 때가 많아
-  `.jsx` 만 컴포넌트로 본다.
+  훅, axios·fetch 호출, ESM import/export). PascalCase 함수를 컴포넌트로 보는 파일은 `.jsx` 와
+  JSX 를 실제로 쓰는 `.js` 다. `*.min.js` 는 읽지 않는다.
 - CommonJS 를 더한다.
   - `const x = require('./a')` → 모듈 묶음. `a` 가 `module.exports = 이름` 이면 기본 내보내기 묶음.
   - `const { f, g: h } = require('./a')` → 이름 묶음.
   - `module.exports = { f, g }`, `module.exports = f`, `exports.f = …`, `module.exports.f = …` → 내보낸 이름.
-    `exports.f = function…`/화살표는 심볼 `f` 를 만든다.
+    `exports.f = function…`/화살표는 심볼 `f` 를 만든다. 이름만 나열하는 내보내기는 ESM 의 `export { a }` 처럼
+    사용으로 세지 않는다.
 - import 경로는 `.js`·`.jsx`·`.mjs`·`.cjs`·`/index.js` 를 더 본다.
 
 **하지 않는 것**: Express 라우트(엔드포인트), `module.exports = { f() {…} }` 처럼 객체 안에서 바로 정의한 함수,
