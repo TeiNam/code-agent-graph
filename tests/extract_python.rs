@@ -540,3 +540,40 @@ fn template_method_and_singleton_calls_are_kept_by_name() {
     assert_eq!(calls("use_db"), ["query"]);
     assert_eq!(link_lines(&f, "USES", "use.py::use_db"), ["db.py::DB"]);
 }
+
+#[test]
+fn definitions_under_try_and_if_are_symbols() {
+    let f = mini(&[(
+        "svc.py",
+        "try:\n    import fast\nexcept ImportError:\n    def fallback():\n        pass\n\n\
+         if FLAG:\n    class Late:\n        def m(self):\n            fallback()\nelse:\n    LIMIT = 1\n",
+    )]);
+    let names: Vec<_> = f.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["fallback", "Late", "Late.m", "LIMIT"]);
+    assert_eq!(
+        link_lines(&f, "USES", "svc.py::Late.m"),
+        ["svc.py::fallback"]
+    );
+}
+
+#[test]
+fn method_of_a_typed_receiver_passed_as_a_value_is_a_use() {
+    let f = mini(&[
+        ("auth.py", "class AuthService:\n    def get_me(self):\n        pass\n"),
+        (
+            "use.py",
+            "from auth import AuthService\n\ndef wire(svc: AuthService, register):\n    register(svc.get_me)\n    return svc.name\n",
+        ),
+    ]);
+    assert_eq!(
+        link_lines(&f, "USES", "use.py::wire"),
+        ["auth.py::AuthService", "auth.py::AuthService.get_me"]
+    );
+    assert!(f
+        .symbols
+        .iter()
+        .find(|s| s.name == "wire")
+        .unwrap()
+        .unresolved_calls
+        .is_empty());
+}

@@ -434,6 +434,7 @@ fn is_read(node: Node) -> bool {
     match parent.kind() {
         "variable_declarator"
         | "function_declaration"
+        | "function_signature"
         | "generator_function_declaration"
         | "function_expression"
         | "class_declaration"
@@ -484,9 +485,15 @@ fn member(node: Node, walk: &Walk, from: &str, out: &mut Vec<RawRef>) {
     let typed = receiver_class(&walk.receivers, from, receiver);
     let is_simple = matches!(object.kind(), "identifier" | "this");
     let kind = match (typed, object.kind()) {
-        (Some(class), _) => is_call.then(|| RefKind::Typed {
+        (Some(class), _) if is_call => Some(RefKind::Typed {
             class: class.clone(),
             name,
+        }),
+        // 호출이 아니면(`cb(s.getMe)`, `s.name`) 그 클래스의 멤버를 읽은 것이다.
+        (Some(class), _) => Some(RefKind::Member {
+            object: class.clone(),
+            name,
+            is_call: false,
         }),
         (None, "this") => Some(RefKind::SelfMember { name, is_call }),
         (None, "identifier") => Some(RefKind::Member {

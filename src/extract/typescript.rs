@@ -57,6 +57,8 @@ pub(super) struct TsFile {
     /// `const X = axios.create({ baseURL })` 의 (X, baseURL). baseURL 이 리터럴이 아니면 `None`.
     pub clients: Vec<(String, Option<String>)>,
     pub default_export: Option<String>,
+    /// 기본 내보내기가 `module.exports = X` 로 정해졌다(`require` 가 X 를 돌려준다).
+    pub is_commonjs_default: bool,
     /// `const v = C.getUri()` 의 v → C
     pub uri_vars: HashMap<String, String>,
     pub calls: Vec<RawCall>,
@@ -79,9 +81,9 @@ pub(super) struct Context<'a> {
     owners: &'a HashMap<usize, String>,
 }
 
-/// 파일의 import 를 해석기가 아는 모양으로 옮긴다. `defaults` 는 기본 내보내기가 있는 파일들.
+/// 파일의 import 를 해석기가 아는 모양으로 옮긴다. `defaults` 는 `module.exports = X` 로 내보내는 파일들.
 fn file_scope(file: &TsFile, defaults: &BTreeSet<&str>) -> FileScope {
-    // `require` 로 받은 것은 저쪽이 `module.exports = X` 면 X, 아니면 모듈 전체다.
+    // `require` 로 받은 것은 저쪽이 `module.exports = X` 면 X, 아니면(ESM 포함) 모듈 전체다.
     let required = file.requires.iter().map(|(local, source)| {
         let file = source.clone();
         let binding = match defaults.contains(source.as_str()) {
@@ -133,7 +135,7 @@ pub fn extract(root: &Path, files: &[String]) -> RepoFacts {
     let (calls, call_problems) = api_calls(&parsed);
     let defaults: BTreeSet<&str> = parsed
         .iter()
-        .filter(|f| f.default_export.is_some())
+        .filter(|f| f.is_commonjs_default)
         .map(|f| f.path.as_str())
         .collect();
     let resolved = resolve(parsed.iter().map(|f| file_scope(f, &defaults)).collect());
@@ -195,7 +197,10 @@ fn visit(node: Node, context: &Context, function: &str, out: &mut TsFile) {
         "import_statement" => return import_statement(node, context, out),
         "export_statement" => export_statement(node, context, out),
         "variable_declarator" => declarator(node, context, out),
-        "expression_statement" => commonjs::exports(node, context, out),
+        // 조건문·함수 안의 `module.exports = …` 는 항상 실행되는 내보내기가 아니다.
+        "expression_statement" if node.parent().is_some_and(|p| p.kind() == "program") => {
+            commonjs::exports(node, context, out)
+        }
         "call_expression" => call(node, context, function, out),
         _ => {}
     }

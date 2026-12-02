@@ -421,6 +421,12 @@ fn prefer_inline(reference: RawRef, prefixes: &BTreeSet<&str>, names: &BTreeSet<
     };
     let kind = match reference.kind {
         RefKind::Name(name) => RefKind::Name(inner(name)),
+        // `self::helper()` 는 이 모듈의 것이다.
+        RefKind::Member { object, name, .. }
+            if object == "self" && names.contains(format!("{prefix}{name}").as_str()) =>
+        {
+            RefKind::Name(format!("{prefix}{name}"))
+        }
         RefKind::Member {
             object,
             name,

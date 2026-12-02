@@ -17,11 +17,27 @@ const OWN_PREFIXES: [&str; 3] = ["self.", "cls.", "this."];
 /// 타입 표기에서 "값 없음" 을 뜻하는 이름.
 const NULLISH: [&str; 3] = ["None", "null", "undefined"];
 
-/// 데코레이터를 건너뛴 부모.
+/// 그 아래의 정의가 여전히 감싸는 범위(모듈·클래스)의 것인 문장.
+const CONDITIONALS: [&str; 7] = [
+    "if_statement",
+    "try_statement",
+    "with_statement",
+    "elif_clause",
+    "else_clause",
+    "except_clause",
+    "finally_clause",
+];
+
+fn is_conditional(node: Node) -> bool {
+    CONDITIONALS.contains(&node.kind())
+        || (node.kind() == "block" && node.parent().is_some_and(is_conditional))
+}
+
+/// 데코레이터와 `if`·`try`·`with` 를 건너뛴 부모.
 fn holder(node: Node) -> Option<Node> {
-    let parent = node.parent()?;
-    if parent.kind() == "decorated_definition" {
-        return parent.parent();
+    let mut parent = node.parent()?;
+    while parent.kind() == "decorated_definition" || is_conditional(parent) {
+        parent = parent.parent()?;
     }
     Some(parent)
 }
@@ -171,7 +187,12 @@ fn declare(node: Node, source: &str, out: &mut FileScope) {
                 declare(inner, source, out);
             }
         }
-        "expression_statement" if node.parent().is_some_and(|p| p.kind() == "module") => {
+        _ if is_conditional(node) => {
+            for inner in named_children(node) {
+                declare(inner, source, out);
+            }
+        }
+        "expression_statement" if holder(node).is_some_and(|p| p.kind() == "module") => {
             out.symbols.extend(constant(node, source, &out.path));
         }
         "function_definition" | "class_definition" => {
@@ -399,9 +420,15 @@ fn attribute(node: Node, walk: &Walk, from: &str, out: &mut Vec<RawRef>) {
     let is_simple = object.kind() == "identifier";
     let typed = receiver_class(&walk.receivers, from, receiver);
     let kind = match typed {
-        Some(class) => is_call.then(|| RefKind::Typed {
+        Some(class) if is_call => Some(RefKind::Typed {
             class: class.clone(),
             name,
+        }),
+        // 호출이 아니면(`register(svc.get_me)`, `svc.name`) 그 클래스의 멤버를 읽은 것이다.
+        Some(class) => Some(RefKind::Member {
+            object: class.clone(),
+            name,
+            is_call: false,
         }),
         None if is_simple && SELF_NAMES.contains(&receiver) => {
             Some(RefKind::SelfMember { name, is_call })

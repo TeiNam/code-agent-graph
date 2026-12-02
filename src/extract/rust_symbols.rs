@@ -15,6 +15,8 @@ const CONSTANT_VALUE_CHARS: usize = 60;
 /// `x.m()` 이 안쪽 타입의 메서드로 가는 포장 타입.
 const DEREF_WRAPPERS: [&str; 3] = ["Box", "Arc", "Rc"];
 const SELF_TYPE: &str = "Self";
+/// 포장을 벗겨 얻은 타입 이름 앞에 붙이는 표시(`Arc<S>` → `*S`). 포장 자신의 메서드와 구분한다.
+pub(super) const WRAPPED: char = '*';
 
 /// 파일 하나에서 선언된 것.
 pub(super) struct Declared {
@@ -43,7 +45,7 @@ pub(super) fn type_name(node: Node, source: &str, unwrap: bool) -> Option<String
                 return Some(name);
             }
             let inner = field("type_arguments").and_then(|arguments| arguments.named_child(0))?;
-            type_name(inner, source, unwrap)
+            type_name(inner, source, unwrap).map(|inner| format!("{WRAPPED}{inner}"))
         }
         _ => None,
     }

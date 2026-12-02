@@ -92,17 +92,20 @@ pub(super) fn exports(statement: Node, context: &Context, out: &mut TsFile) {
     let renamed: Vec<(&str, &str)> = match (&target, value.kind()) {
         (ExportTarget::Whole, "identifier") => {
             out.default_export = Some(text(value, context.source).to_string());
+            out.is_commonjs_default = true;
             Vec::new()
         }
         (ExportTarget::Whole, "object") => {
             // 앞서 `module.exports = X` 가 있었어도 이제 내보내는 것은 이 객체다.
             out.default_export = None;
+            out.is_commonjs_default = false;
             object_entries(value, context.source)
         }
         // `module.exports = function work() {…}`
         (ExportTarget::Whole, "function_expression") => {
             let name = value.child_by_field_name("name");
             out.default_export = name.map(|name| text(name, context.source).to_string());
+            out.is_commonjs_default = out.default_export.is_some();
             Vec::new()
         }
         (ExportTarget::Named(key), "identifier") => vec![(key, text(value, context.source))],
