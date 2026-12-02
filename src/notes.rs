@@ -223,6 +223,13 @@ pub fn notes_for(store: &mut Store, akeys: &[String]) -> Result<Vec<NoteView>> {
     Ok(notes)
 }
 
+/// 컬럼의 안정 키면 그 컬럼이 속한 테이블의 안정 키. 테이블에 붙인 기록은 컬럼을 볼 때도 나와야 한다.
+fn table_key_of_column(key: &str) -> Option<String> {
+    let (project, rest) = key.split_once("|Column|")?;
+    let (table, _) = rest.split_once('.')?;
+    Some(format!("{project}|Table|{table}"))
+}
+
 /// 대상과 그 주변(`akeys`), 그리고 앱·레포 자체에 붙은 기록.
 pub fn notes_around(
     store: &mut Store,
@@ -231,9 +238,11 @@ pub fn notes_around(
     akeys: &[String],
 ) -> Result<Vec<NoteView>> {
     let start = target_uids(store, app, target)?;
-    let keys: BTreeSet<String> = akeys_of(store, &start)?
-        .into_iter()
-        .chain(akeys.iter().cloned())
+    let nearby: Vec<String> = [akeys_of(store, &start)?, akeys.to_vec()].concat();
+    let keys: BTreeSet<String> = nearby
+        .iter()
+        .filter_map(|key| table_key_of_column(key))
+        .chain(nearby.iter().cloned())
         .chain([app_akey(&app.name)])
         .chain(app.repos.iter().map(|repo| repo_akey(&repo.project)))
         .collect();

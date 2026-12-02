@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "real-graph": {
+      "command": "real-graph",
+      "args": ["serve"]
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "name": "real-graph",
+  "description": "레포를 넘는 연결을 그래프로 기억해 연계 수정을 돕는다",
+  "version": "0.1.0"
+}

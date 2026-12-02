@@ -44,3 +44,42 @@ pub fn indexed(dir: &TempDir) -> (Store, AppRef, IndexSummary) {
         .unwrap();
     (store, app, summary)
 }
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Output, Stdio};
+
+fn cli(home: &Path, cwd: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_real-graph"));
+    command.env("REAL_GRAPH_HOME", home).current_dir(cwd);
+    command
+}
+
+/// `real-graph <args>` 를 실행한다.
+pub fn run_cli(home: &Path, cwd: &Path, args: &[&str]) -> Output {
+    cli(home, cwd).args(args).output().unwrap()
+}
+
+/// `real-graph serve` 에 JSON-RPC 줄을 써 넣고, `id` 가 있는 요청 수만큼 응답을 읽는다.
+pub fn mcp_session(home: &Path, cwd: &Path, lines: &[&str]) -> Vec<serde_json::Value> {
+    let mut child = cli(home, cwd)
+        .arg("serve")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut replies = Vec::new();
+    for line in lines {
+        writeln!(stdin, "{line}").unwrap();
+        stdin.flush().unwrap();
+        if line.contains("\"id\"") {
+            let mut reply = String::new();
+            stdout.read_line(&mut reply).unwrap();
+            replies.push(serde_json::from_str(&reply).unwrap());
+        }
+    }
+    drop(stdin);
+    child.wait().unwrap();
+    replies
+}
