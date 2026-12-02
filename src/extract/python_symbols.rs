@@ -13,6 +13,8 @@ use tree_sitter::Node;
 /// 상수 시그니처에 싣는 오른쪽 값의 글자 수.
 const CONSTANT_VALUE_CHARS: usize = 60;
 const SELF_NAMES: [&str; 2] = ["self", "cls"];
+/// 타입 표기에서 "값 없음" 을 뜻하는 이름.
+const NULLISH: [&str; 3] = ["None", "null", "undefined"];
 
 /// 데코레이터를 건너뛴 부모.
 fn holder(node: Node) -> Option<Node> {
@@ -51,7 +53,7 @@ pub(super) fn shorten(raw: &str, max: usize) -> String {
     format!("{}…", flat.chars().take(max).collect::<String>())
 }
 
-fn end_line(node: Node) -> u32 {
+pub(super) fn end_line(node: Node) -> u32 {
     node.end_position().row as u32 + 1
 }
 
@@ -195,14 +197,17 @@ fn declare(node: Node, source: &str, out: &mut FileScope) {
 
 // ---- 수신자 타입 ----
 
-/// 타입 표기에서 클래스 이름: `Cls`, `mod.Cls`, `Optional[Cls]`, `Cls | None`, `"Cls"`.
-fn annotated_class(raw: &str) -> Option<String> {
+/// 타입 표기에서 클래스 이름: `Cls`, `mod.Cls`, `Optional[Cls]`, `Cls | None`, `Cls | null`, `"Cls"`.
+pub(super) fn annotated_class(raw: &str) -> Option<String> {
     let bare = raw.trim().trim_matches(['"', '\'']).trim();
     let inner = bare
         .strip_prefix("Optional[")
         .and_then(|rest| rest.strip_suffix(']'))
         .unwrap_or(bare);
-    let mut names = inner.split('|').map(str::trim).filter(|n| *n != "None");
+    let mut names = inner
+        .split('|')
+        .map(str::trim)
+        .filter(|name| !NULLISH.contains(name));
     let only = names.next().filter(|_| names.next().is_none())?;
     let is_name = !only.is_empty()
         && only
@@ -224,11 +229,11 @@ fn receiver_text<'a>(node: Node, source: &'a str) -> Option<&'a str> {
 }
 
 #[derive(Default)]
-struct Receivers {
+pub(super) struct Receivers {
     /// (수신자, 클래스)
-    typed: Vec<(String, String)>,
+    pub typed: Vec<(String, String)>,
     /// (수신자, 다른 수신자): `self.x = x`
-    aliases: Vec<(String, String)>,
+    pub aliases: Vec<(String, String)>,
 }
 
 fn collect_receivers(node: Node, source: &str, out: &mut Receivers) {
@@ -285,6 +290,11 @@ fn unambiguous(pairs: &[(String, String)]) -> HashMap<String, String> {
 fn receiver_types(root: Node, source: &str) -> HashMap<String, String> {
     let mut found = Receivers::default();
     collect_receivers(root, source, &mut found);
+    receiver_map(&found)
+}
+
+/// 모은 수신자에서 클래스가 하나로 정해지는 것만 남긴다.
+pub(super) fn receiver_map(found: &Receivers) -> HashMap<String, String> {
     let direct = unambiguous(&found.typed);
     let aliased = found
         .aliases
@@ -301,7 +311,7 @@ struct Walk<'a> {
     receivers: HashMap<String, String>,
 }
 
-fn is_field(parent: Node, name: &str, node: Node) -> bool {
+pub(super) fn is_field(parent: Node, name: &str, node: Node) -> bool {
     parent
         .child_by_field_name(name)
         .is_some_and(|child| child.id() == node.id())

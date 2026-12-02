@@ -1,7 +1,9 @@
 //! TypeScript 추출기: axios·fetch 호출과 import.
 
+use super::resolve::{resolve, Binding, FileScope};
 use super::tree::{children, line, load, named_children, text};
 use super::typescript_calls::{api_calls, Argument, Callee, RawCall};
+use super::typescript_symbols::{scope, Declared};
 use crate::model::{Problem, ProblemKind, RepoFacts};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -42,11 +44,47 @@ pub(super) struct TsFile {
     pub uri_vars: HashMap<String, String>,
     pub calls: Vec<RawCall>,
     pub problems: Vec<Problem>,
+    /// `import * as ns` / `export * as ns from` 의 ns → 파일
+    pub namespaces: HashMap<String, String>,
+    /// `export * from './x'` 로 통째로 재내보내는 파일.
+    pub star_sources: Vec<String>,
+    pub dynamic_imports: Vec<String>,
+    /// 심볼·상속·아직 안 풀린 참조.
+    pub scope: FileScope,
 }
 
 struct Context<'a> {
     source: &'a str,
     files: &'a BTreeSet<&'a str>,
+    /// 심볼을 시작하는 노드의 id → 심볼 이름.
+    owners: &'a HashMap<usize, String>,
+}
+
+/// 파일의 import 를 해석기가 아는 모양으로 옮긴다.
+fn file_scope(file: &TsFile) -> FileScope {
+    let imported = file.bindings.iter().map(|(local, (source, imported))| {
+        let file = source.clone();
+        let binding = match imported {
+            Imported::Default => Binding::Default { file },
+            Imported::Named(name) => Binding::Symbol {
+                file,
+                name: name.clone(),
+            },
+        };
+        (local.clone(), binding)
+    });
+    let namespaces = file
+        .namespaces
+        .iter()
+        .map(|(local, file)| (local.clone(), Binding::Module { file: file.clone() }));
+    FileScope {
+        path: file.path.clone(),
+        bindings: imported.chain(namespaces).collect(),
+        star_sources: file.star_sources.clone(),
+        default_export: file.default_export.clone(),
+        dynamic_imports: file.dynamic_imports.clone(),
+        ..file.scope.clone()
+    }
 }
 
 pub fn extract(root: &Path, files: &[String]) -> RepoFacts {
@@ -60,7 +98,12 @@ pub fn extract(root: &Path, files: &[String]) -> RepoFacts {
         .map(|file| parse_file(root, file, &file_set))
         .collect();
     let (calls, call_problems) = api_calls(&parsed);
+    let resolved = resolve(parsed.iter().map(file_scope).collect());
     RepoFacts {
+        symbols: resolved.symbols,
+        links: resolved.links,
+        opaque_imports: resolved.opaque_imports,
+        star_reexports: resolved.star_reexports,
         files: parsed.iter().map(|f| f.path.clone()).collect(),
         imports: parsed
             .iter()
@@ -88,16 +131,18 @@ fn parse_file(root: &Path, file: &str, files: &BTreeSet<&str>) -> TsFile {
     };
     match load(root, file, &language) {
         Ok((source, tree, problem)) => {
+            let Declared { scope, owners } = scope(tree.root_node(), &source, file);
             let context = Context {
                 source: &source,
                 files,
+                owners: &owners,
             };
             let mut out = TsFile {
                 problems: problem.into_iter().collect(),
                 ..empty
             };
             visit(tree.root_node(), &context, "", &mut out);
-            out
+            TsFile { scope, ..out }
         }
         Err(problem) => TsFile {
             problems: vec![problem],
@@ -114,26 +159,14 @@ fn visit(node: Node, context: &Context, function: &str, out: &mut TsFile) {
         "call_expression" => call(node, context, function, out),
         _ => {}
     }
-    let inner = function_name(node, context.source).unwrap_or(function);
+    // `function` 은 감싸는 심볼 이름이다(모듈 수준이면 빈 문자열).
+    let inner = context
+        .owners
+        .get(&node.id())
+        .map(String::as_str)
+        .unwrap_or(function);
     for child in children(node) {
         visit(child, context, inner, out);
-    }
-}
-
-/// 이 노드가 이름 있는 함수를 시작하면 그 이름.
-fn function_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
-    match node.kind() {
-        "function_declaration" | "method_definition" => {
-            node.child_by_field_name("name").map(|n| text(n, source))
-        }
-        "variable_declarator" => {
-            let value = node.child_by_field_name("value")?;
-            matches!(value.kind(), "arrow_function" | "function_expression")
-                .then(|| node.child_by_field_name("name"))
-                .flatten()
-                .map(|n| text(n, source))
-        }
-        _ => None,
     }
 }
 
@@ -328,8 +361,17 @@ fn import_statement(node: Node, context: &Context, out: &mut TsFile) {
                     .insert(local, (file.clone(), Imported::Default));
             }
             "named_imports" => named_imports(item, &file, context, out),
+            "namespace_import" => namespace(item, &file, context, out),
             _ => {}
         }
+    }
+}
+
+/// `* as ns`
+fn namespace(node: Node, file: &str, context: &Context, out: &mut TsFile) {
+    if let Some(name) = named_children(node).first() {
+        let local = text(*name, context.source).to_string();
+        out.namespaces.insert(local, file.to_string());
     }
 }
 
@@ -360,15 +402,31 @@ fn export_statement(node: Node, context: &Context, out: &mut TsFile) {
     {
         // `export { default as api } from './client'`: 이 파일의 `api` 는 저쪽의 것이다.
         if let Some(file) = record_import(node, &specifier, context, out) {
-            for clause in children(node)
-                .into_iter()
-                .filter(|c| c.kind() == "export_clause")
-            {
-                named_imports(clause, &file, context, out);
+            let parts = children(node);
+            for part in &parts {
+                match part.kind() {
+                    "export_clause" => named_imports(*part, &file, context, out),
+                    "namespace_export" => namespace(*part, &file, context, out),
+                    _ => {}
+                }
+            }
+            let is_star = parts.iter().any(|c| c.kind() == "*")
+                && !parts.iter().any(|c| c.kind() == "namespace_export");
+            if is_star && file != out.path {
+                out.star_sources.push(file);
             }
         }
     }
     let is_default = children(node).iter().any(|c| c.kind() == "default");
+    // `export default function Name` / `export default class Name`
+    let declared = node
+        .child_by_field_name("declaration")
+        .filter(|_| is_default)
+        .and_then(|declaration| declaration.child_by_field_name("name"));
+    if let Some(name) = declared {
+        out.default_export = Some(text(name, context.source).to_string());
+        return;
+    }
     let Some(value) = node.child_by_field_name("value").filter(|_| is_default) else {
         return;
     };
@@ -420,7 +478,9 @@ fn call(node: Node, context: &Context, function: &str, out: &mut TsFile) {
     if callee.kind() == "import" {
         // 동적 import: `lazy(() => import('./pages/X'))`
         if let Some(specifier) = first.and_then(|a| literal(a, context.source)) {
-            record_import(node, &specifier, context, out);
+            let imported = record_import(node, &specifier, context, out);
+            out.dynamic_imports
+                .extend(imported.filter(|file| *file != out.path));
         }
     } else if text(callee, context.source) == "fetch" {
         let method = arguments

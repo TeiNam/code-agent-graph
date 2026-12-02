@@ -8,6 +8,7 @@ pub mod sql;
 mod tree;
 pub mod typescript;
 mod typescript_calls;
+mod typescript_symbols;
 
 use crate::model::{KnownTables, RepoFacts, Schema};
 use anyhow::{Context, Result};

@@ -222,3 +222,206 @@ fn unknown_base_url_matches_by_suffix() {
         .collect();
     assert_eq!(got, [(Some("/auth/me"), true)]);
 }
+
+// ---- 심볼 ----
+
+const PAGE: &str = "\
+import { useMe, formatName } from '../api';
+import * as wordApi from '../api/word';
+import Badge from './Badge';
+import type { User } from '../types';
+
+/** 프로필 화면. */
+export function ProfilePage({ id }: { id: number }) {
+    const me: User = useMe(id);
+    wordApi.listWords();
+    return <Badge label={formatName(me)} />;
+}
+
+export const Small = () => <span />;
+const helper = (x: number) => x + 1;
+export const LIMIT = 10;
+";
+
+fn react_app() -> RepoFacts {
+    mini(&[
+        ("src/pages/ProfilePage.tsx", PAGE),
+        (
+            "src/api/index.ts",
+            "export * from './me';\nexport { formatName } from './format';\n",
+        ),
+        (
+            "src/api/me.ts",
+            "export function useMe(id: number) { return id; }\n",
+        ),
+        (
+            "src/api/format.ts",
+            "import type { User } from '../types';\nexport const formatName = (u: User) => u.name;\n",
+        ),
+        (
+            "src/api/word.ts",
+            "export async function listWords() { return []; }\n",
+        ),
+        (
+            "src/pages/Badge.tsx",
+            "export default function Badge(props: { label: string }) { return <b>{props.label}</b>; }\n",
+        ),
+        ("src/types.ts", "export interface User { name: string }\n"),
+    ])
+}
+
+/// `파일::심볼` 에서 나가는 관계의 대상, 정렬.
+fn link_lines(f: &RepoFacts, kind: &str, from: &str) -> Vec<String> {
+    let mut found: Vec<String> = f
+        .links
+        .iter()
+        .filter(|l| l.kind.as_str() == kind && format!("{}::{}", l.file, l.from) == from)
+        .map(|l| format!("{}::{}", l.to_file, l.to))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn react_symbols_are_classified() {
+    let f = react_app();
+    let got: Vec<_> = f
+        .symbols
+        .iter()
+        .filter(|s| s.file == "src/pages/ProfilePage.tsx")
+        .map(|s| (s.name.as_str(), s.kind.as_str(), s.exported))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("ProfilePage", "component", true),
+            ("Small", "component", true),
+            ("helper", "function", false),
+            ("LIMIT", "constant", true)
+        ]
+    );
+    let page = f.symbols.iter().find(|s| s.name == "ProfilePage").unwrap();
+    assert_eq!(
+        (page.signature.as_str(), page.doc.as_str()),
+        (
+            "function ProfilePage({ id }: { id: number })",
+            "프로필 화면."
+        )
+    );
+    let small = f.symbols.iter().find(|s| s.name == "Small").unwrap();
+    assert_eq!(small.signature, "const Small = ()");
+}
+
+#[test]
+fn ts_references_follow_barrels_namespaces_jsx_and_types() {
+    let f = react_app();
+    assert_eq!(
+        link_lines(&f, "USES", "src/pages/ProfilePage.tsx::ProfilePage"),
+        [
+            "src/api/format.ts::formatName",
+            "src/api/me.ts::useMe",
+            "src/api/word.ts::listWords",
+            "src/pages/Badge.tsx::Badge",
+            "src/types.ts::User"
+        ]
+    );
+    assert_eq!(
+        f.star_reexports,
+        [("src/api/index.ts".to_string(), "src/api/me.ts".to_string())]
+    );
+    let kinds: Vec<_> = ["useMe", "User", "Badge"]
+        .iter()
+        .map(|n| {
+            f.symbols
+                .iter()
+                .find(|s| s.name == *n)
+                .unwrap()
+                .kind
+                .as_str()
+        })
+        .collect();
+    assert_eq!(kinds, ["hook", "interface", "component"]);
+    assert!(f.opaque_imports.is_empty(), "{:?}", f.opaque_imports);
+}
+
+#[test]
+fn ts_classes_resolve_this_typed_receivers_and_record_unknown_calls() {
+    let f = mini(&[
+        (
+            "a.ts",
+            "export class Base { ping() {} }\nexport class Repo { save(x: number) {} }\n",
+        ),
+        (
+            "b.ts",
+            "import { Repo, Base } from './a';\nexport class Svc extends Base {\n  constructor(private repo: Repo) { super(); }\n  run(other: any) {\n    this.repo.save(1);\n    this.log();\n    this.ping();\n    new Repo().save(2);\n    other.flush();\n  }\n  private log() {}\n  ping() {}\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        link_lines(&f, "USES", "b.ts::Svc.run"),
+        [
+            "a.ts::Repo",
+            "a.ts::Repo.save",
+            "b.ts::Svc.log",
+            "b.ts::Svc.ping"
+        ]
+    );
+    assert_eq!(link_lines(&f, "EXTENDS", "b.ts::Svc"), ["a.ts::Base"]);
+    assert_eq!(
+        link_lines(&f, "OVERRIDES", "b.ts::Svc.ping"),
+        ["a.ts::Base.ping"]
+    );
+    let symbol = |name: &str| f.symbols.iter().find(|s| s.name == name).unwrap();
+    assert_eq!(symbol("Svc.run").unresolved_calls, ["flush"]);
+    assert_eq!(
+        (
+            symbol("Svc.run").signature.as_str(),
+            symbol("Svc.run").parent.as_str()
+        ),
+        ("run(other: any)", "Svc")
+    );
+    assert!(symbol("Svc.ping").exported && !symbol("Svc.log").exported);
+}
+
+#[test]
+fn overload_declarations_yield_one_symbol_and_namespace_misuse_is_opaque() {
+    let f = mini(&[
+        (
+            "a.ts",
+            "export function f(x: string): string;\nexport function f(x: number): number;\nexport function f(x: any) { return x; }\n",
+        ),
+        (
+            "b.ts",
+            "import * as a from './a';\nexport const g = () => register(a);\n",
+        ),
+        ("c.ts", "export const load = () => import('./a');\n"),
+    ]);
+    assert_eq!(f.symbols.iter().filter(|s| s.name == "f").count(), 1);
+    assert_eq!(
+        f.opaque_imports,
+        [
+            ("b.ts".to_string(), "a.ts".to_string()),
+            ("c.ts".to_string(), "a.ts".to_string())
+        ]
+    );
+}
+
+#[test]
+fn api_calls_name_their_symbol() {
+    let f = mini(&[(
+        "a.ts",
+        "import axios from 'axios';\nexport class Api {\n  me() { return axios.get('/api/me'); }\n}\nexport const api = { list: () => axios.get('/api/list') };\n",
+    )]);
+    let who: Vec<_> = f.api_calls.iter().map(|c| c.function.as_str()).collect();
+    assert_eq!(who, ["Api.me", "api"]);
+}
+
+#[test]
+fn broken_ts_file_still_yields_its_readable_symbols() {
+    let f = mini(&[(
+        "a.ts",
+        "export function ok() { return 1; }\n\nexport function broken( { \n\nexport function alsoOk() { return 2; }\n",
+    )]);
+    let names: Vec<_> = f.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert!(names.contains(&"ok"), "{names:?}");
+    assert!(f.problems.iter().any(|p| p.what.contains("문법 오류")));
+}
