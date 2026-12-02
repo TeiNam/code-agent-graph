@@ -82,3 +82,28 @@ fn normalizes_paths() {
     assert_eq!(normalize_path("/words/${id}?page=${p}"), "/words/{}");
     assert_eq!(normalize_path(""), "/");
 }
+
+#[test]
+fn mysql_versioned_comments_do_not_hide_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("schema.sql"),
+        "CREATE TABLE `note` (\n  `note_id` int unsigned NOT NULL,\n  `title` varchar(100) NOT NULL,\n  \
+         PRIMARY KEY (`note_id`),\n  FULLTEXT KEY `note_title_FTX` (`title`) /*!50100 WITH PARSER `ngram` */ \n\
+         ) ENGINE=InnoDB;\n\n\
+         CREATE TABLE `log` (\n  `log_id` bigint NOT NULL,\n  `create_at` datetime NOT NULL,\n  \
+         PRIMARY KEY (`log_id`,`create_at`)\n) ENGINE=InnoDB COMMENT='이력'\n\
+         /*!50100 PARTITION BY RANGE (((year(`create_at`) * 100) + month(`create_at`)))\n\
+         (PARTITION p202510 VALUES LESS THAN (202511) COMMENT = '10월' ENGINE = InnoDB,\n \
+         PARTITION pmax VALUES LESS THAN MAXVALUE ENGINE = InnoDB) */;\n",
+    )
+    .unwrap();
+    let (schema, problems) = read_schema(dir.path(), &["schema.sql".to_string()]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let names: Vec<(&str, usize)> = schema
+        .tables
+        .iter()
+        .map(|t| (t.table.as_str(), t.columns.len()))
+        .collect();
+    assert_eq!(names, vec![("note", 2), ("log", 2)]);
+}

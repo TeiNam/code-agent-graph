@@ -104,7 +104,8 @@ fn starts_with_words(text: &str, words: &[&str]) -> bool {
 }
 
 fn parse_create_table(statement: &str) -> Option<(String, Vec<ColumnDef>)> {
-    let parsed = Parser::parse_sql(&MySqlDialect {}, statement).ok()?;
+    let statement = without_versioned_comments(statement);
+    let parsed = Parser::parse_sql(&MySqlDialect {}, &statement).ok()?;
     let Some(Statement::CreateTable(create)) = parsed.into_iter().next() else {
         return None;
     };
@@ -119,6 +120,21 @@ fn parse_create_table(statement: &str) -> Option<(String, Vec<ColumnDef>)> {
         })
         .collect();
     Some((table, columns))
+}
+
+/// MySQL 버전 주석(`/*!50100 … */`)을 지운다. `SHOW CREATE TABLE` 덤프의 파티션·
+/// FULLTEXT 파서 절이 여기 들어가는데 sqlparser 가 읽지 못하고, 컬럼 정의는 담지 않는다.
+fn without_versioned_comments(statement: &str) -> String {
+    let mut kept = String::new();
+    let mut rest = statement;
+    while let Some(start) = rest.find("/*!") {
+        kept.push_str(&rest[..start]);
+        rest = match rest[start..].find("*/") {
+            Some(end) => &rest[start + end + 2..],
+            None => "",
+        };
+    }
+    kept + rest
 }
 
 pub fn known_tables(schemas: &[&Schema]) -> KnownTables {

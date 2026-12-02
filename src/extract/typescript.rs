@@ -159,9 +159,18 @@ fn call_arguments<'t>(call: Node<'t>) -> Vec<Node<'t>> {
         .collect()
 }
 
+/// 호출 대상. 문법이 `await c.get<T>(…)` 를 `(await c.get)<T>(…)` 로 묶으므로 `await` 는 벗긴다.
+fn callee_of(call: Node) -> Option<Node> {
+    let function = call.child_by_field_name("function")?;
+    if function.kind() == "await_expression" {
+        return function.named_child(0);
+    }
+    Some(function)
+}
+
 /// `X.method(...)` 이면 (X, method). X 가 단순 식별자일 때만.
 fn member_call<'a>(call: Node, source: &'a str) -> Option<(&'a str, &'a str)> {
-    let function = call.child_by_field_name("function")?;
+    let function = callee_of(call)?;
     if function.kind() != "member_expression" {
         return None;
     }
@@ -329,7 +338,7 @@ fn declarator(node: Node, context: &Context, out: &mut TsFile) {
 }
 
 fn call(node: Node, context: &Context, function: &str, out: &mut TsFile) {
-    let Some(callee) = node.child_by_field_name("function") else {
+    let Some(callee) = callee_of(node) else {
         return;
     };
     let arguments = call_arguments(node);

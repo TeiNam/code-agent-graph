@@ -120,3 +120,40 @@ fn coverage_and_render_state_the_limits() {
     assert!(text.contains("src/pages/ProfilePage.tsx"));
     assert!(text.contains("미해석 호출 1"));
 }
+
+#[test]
+fn truncation_keeps_the_nearest_hits() {
+    use real_graph::impact::{render, Coverage, Hit, ImpactReport, RepoCoverage, MAX_HITS_SHOWN};
+    let hit = |repo: &str, name: String, distance: u32| Hit {
+        repo: repo.to_string(),
+        label: "File".to_string(),
+        name,
+        file: String::new(),
+        line: None,
+        distance,
+        confidence: Confidence::High,
+        column_unknown: false,
+        via: String::new(),
+    };
+    let repo = |name: &str| RepoCoverage {
+        name: name.to_string(),
+        head_commit: String::new(),
+        indexed_at: 0,
+    };
+    let far = (0..=MAX_HITS_SHOWN).map(|n| hit("fe", format!("src/far{n}.ts"), 3));
+    let report = ImpactReport {
+        target: "user".to_string(),
+        dependents: far
+            .chain([hit("be", "services/near.py".to_string(), 1)])
+            .collect(),
+        dependencies: Vec::new(),
+        notes: Vec::new(),
+        coverage: Coverage {
+            repos: vec![repo("fe"), repo("be")],
+            ..Coverage::default()
+        },
+    };
+    let out = render(&report);
+    assert!(out.contains("services/near.py"), "{out}");
+    assert!(out.contains("… 외 2개"), "{out}");
+}

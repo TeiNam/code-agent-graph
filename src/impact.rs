@@ -476,13 +476,14 @@ fn section(title: &str, hits: &[Hit], repo_order: &[String]) -> String {
     if hits.is_empty() {
         return out + "  (없음)\n";
     }
+    let position = |hit: &Hit| repo_order.iter().position(|name| *name == hit.repo);
+    // 줄 수 제한에 걸리면 먼 것부터 버린다: 가까운 순으로 자른 뒤 레포별로 묶는다.
     let mut sorted: Vec<&Hit> = hits.iter().collect();
-    sorted.sort_by_key(|hit| {
-        let position = repo_order.iter().position(|name| *name == hit.repo);
-        (position, hit.distance, hit.name.clone())
-    });
+    sorted.sort_by_key(|hit| (hit.distance, position(hit), hit.name.clone()));
+    let mut shown: Vec<&Hit> = sorted.iter().take(MAX_HITS_SHOWN).copied().collect();
+    shown.sort_by_key(|hit| position(hit));
     let mut current_repo = "";
-    for hit in sorted.iter().take(MAX_HITS_SHOWN) {
+    for hit in shown {
         if hit.repo != current_repo {
             current_repo = &hit.repo;
             out.push_str(&format!("  {current_repo}\n"));

@@ -79,6 +79,11 @@ fn resolve_call(files: &HashMap<&str, &TsFile>, file: &TsFile, raw: &RawCall) ->
         (Callee::Client(object), argument) => {
             let prefix = client_prefix(files, &file.path, object, 0)?;
             Some(match argument {
+                // baseURL 없는 호출(`axios.post(`${host}/api/…`)`)은 인자가 호스트까지 담는다.
+                Argument::Literal(url) if prefix.is_empty() => Resolved {
+                    path: Some(base_path(url)),
+                    suffix_only: false,
+                },
                 Argument::Literal(path) => Resolved {
                     path: Some(format!("{prefix}{path}")),
                     suffix_only: false,

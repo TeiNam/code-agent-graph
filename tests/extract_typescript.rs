@@ -98,3 +98,45 @@ fn imports_resolve_and_alias_misses_are_reported() {
         .iter()
         .any(|p| p.kind == ProblemKind::UnresolvedImport && p.what.contains("@/missing/alias")));
 }
+
+#[test]
+fn generic_client_calls_are_not_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("api.ts"),
+        "import axios from 'axios';\n\
+         const client = axios.create({ baseURL: '/api/v2' });\n\
+         export async function listNotes() {\n\
+         \x20   const response = await client.get<NoteResponse>('/notes/', { params: {} });\n\
+         \x20   return response.data;\n\
+         }\n\
+         export async function counts() {\n\
+         \x20   const response = await client.get<Array<{ id: number; n: number }>>(\n\
+         \x20       '/notes/counts'\n\
+         \x20   );\n\
+         \x20   return response.data;\n\
+         }\n",
+    )
+    .unwrap();
+    let f = typescript::extract(dir.path(), &["api.ts".to_string()]);
+    let paths: Vec<Option<&str>> = f.api_calls.iter().map(|c| c.path.as_deref()).collect();
+    assert_eq!(
+        paths,
+        vec![Some("/api/v2/notes"), Some("/api/v2/notes/counts")]
+    );
+}
+
+#[test]
+fn bare_axios_with_host_expression_keeps_only_the_path() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("api.ts"),
+        "import axios from 'axios';\n\
+         export const refresh = async () => axios.post(`${getApiUrl()}/api/v2/auth/refresh`, {});\n\
+         export const ping = async () => axios.get('https://example.invalid/api/ping');\n",
+    )
+    .unwrap();
+    let f = typescript::extract(dir.path(), &["api.ts".to_string()]);
+    let paths: Vec<Option<&str>> = f.api_calls.iter().map(|c| c.path.as_deref()).collect();
+    assert_eq!(paths, vec![Some("/api/v2/auth/refresh"), Some("/api/ping")]);
+}
