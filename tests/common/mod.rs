@@ -28,3 +28,19 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+use real_graph::index::{self, IndexSummary};
+use real_graph::registry::{self, AppRef};
+use real_graph::store::{Store, LOCK_TIMEOUT};
+
+/// 픽스처를 등록·인덱싱한 쓰기 스토어와 앱.
+pub fn indexed(dir: &TempDir) -> (Store, AppRef, IndexSummary) {
+    let mut store = Store::open_write(&dir.path().join("home"), LOCK_TIMEOUT).unwrap();
+    let spec = registry::discover(&app_root(dir)).unwrap();
+    let app = registry::save(&mut store, &spec).unwrap();
+    let summary = index::index_app(&mut store, &app).unwrap();
+    let app = registry::app_for(&mut store, &app_root(dir))
+        .unwrap()
+        .unwrap();
+    (store, app, summary)
+}
