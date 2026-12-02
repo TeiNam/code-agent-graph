@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 폴더가 없어진 레포의 지문.
 const MISSING: &str = "missing";
-const NODE_KINDS: [&str; 5] = ["File", "Endpoint", "ApiCall", "Table", "Column"];
-const STRUCTURE_TYPES: [&str; 1] = ["HAS_COLUMN"];
+const NODE_KINDS: [&str; 6] = ["File", "Endpoint", "ApiCall", "Table", "Column", "Symbol"];
+const STRUCTURE_TYPES: [&str; 2] = ["HAS_COLUMN", "DEFINES"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexSummary {
@@ -26,6 +26,7 @@ pub struct IndexSummary {
     pub matched_calls: usize,
     pub tables: usize,
     pub problems: usize,
+    pub symbols: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +53,11 @@ pub struct Status {
     pub repos: Vec<RepoStatus>,
     pub problems: Vec<StoredProblem>,
     pub orphan_notes: Vec<NoteView>,
+    pub symbols: usize,
+    /// 수신자를 몰라 풀지 못한 메서드 호출의 이름 수(심볼마다 센 합).
+    pub unresolved_method_calls: usize,
+    /// 통째로 가져와 무엇을 쓰는지 풀 수 없는 import 수.
+    pub opaque_imports: usize,
 }
 
 /// 소스 파일들의 (경로, 크기, 수정 시각)을 합친 지문.
@@ -176,6 +182,7 @@ fn summarize(facts: &[RepoFacts], rows: &GraphRows) -> IndexSummary {
         matched_calls: rows.matched_calls,
         tables: count("Table"),
         problems: rows.problems.len(),
+        symbols: count("Symbol"),
     }
 }
 
@@ -199,6 +206,8 @@ fn node_value(app: &str, node: &NodeRow) -> Value {
         ("name", s(&node.name)),
         ("file", s(&node.file)),
         ("line", i(node.line as i64)),
+        ("end_line", i(node.end_line as i64)),
+        ("exported", b(node.exported)),
     ];
     let extra = node.extra.iter().map(|(key, value)| (*key, s(value)));
     let pairs: std::collections::BTreeMap<String, Value> = base
@@ -239,6 +248,8 @@ fn write_edges(store: &mut Store, edges: &[EdgeRow]) -> Result<()> {
                     ("column_unknown", b(edge.column_unknown)),
                     ("function", s(&edge.function)),
                     ("line", i(edge.line as i64)),
+                    ("opaque", b(edge.opaque)),
+                    ("reexport_all", b(edge.reexport_all)),
                 ])
             })
             .collect();
@@ -251,7 +262,8 @@ fn write_edges(store: &mut Store, edges: &[EdgeRow]) -> Result<()> {
              MATCH (a:Extracted {{uid: r.from}}) MATCH (b:Extracted {{uid: r.to}}) \
              CREATE (a)-[e:{rel}]->(b) \
              SET e.confidence = r.confidence, e.column_unknown = r.column_unknown, \
-                 e.function = r.function, e.line = r.line"
+                 e.function = r.function, e.line = r.line, \
+                 e.opaque = r.opaque, e.reexport_all = r.reexport_all"
         );
         store.run(&cypher, params([("rows", list(rows))]))?;
     }
@@ -308,7 +320,26 @@ pub fn status(store: &mut Store, app: &AppRef) -> Result<Status> {
          RETURN p.repo, p.kind, p.file, p.line, p.what ORDER BY p.kind, p.repo, p.file, p.line",
         params([("app", s(&app.uid))]),
     )?;
+    let unresolved = store.run(
+        "MATCH (n:Symbol {app: $app}) RETURN n.unresolved_calls",
+        params([("app", s(&app.uid))]),
+    )?;
+    let opaque = store.run(
+        "MATCH (:File {app: $app})-[e:IMPORTS]->(:File) WHERE e.opaque = true RETURN count(e)",
+        params([("app", s(&app.uid))]),
+    )?;
     Ok(Status {
+        symbols: unresolved.len(),
+        unresolved_method_calls: unresolved
+            .iter()
+            .map(|r| {
+                text(&r[0])
+                    .split('|')
+                    .filter(|name| !name.is_empty())
+                    .count()
+            })
+            .sum(),
+        opaque_imports: opaque.first().map(|r| int(&r[0]) as usize).unwrap_or(0),
         app: app.name.clone(),
         repos: repo_rows
             .iter()
@@ -367,6 +398,10 @@ pub fn render_status(status: &Status) -> String {
             repo.path.display()
         ));
     }
+    out.push_str(&format!(
+        "\n심볼 {}개 · 수신자 미상 호출 {}개 · 통째 import(심볼 미상) {}개\n",
+        status.symbols, status.unresolved_method_calls, status.opaque_imports
+    ));
     out.push_str(&format!("\n문제 {}개\n", status.problems.len()));
     for problem in &status.problems {
         out.push_str(&format!(

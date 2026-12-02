@@ -165,9 +165,8 @@ fn file_hits_carry_the_line_and_function_of_the_use() {
     let hit = r
         .dependents
         .iter()
-        .find(|h| h.label == "File" && h.name == "services/auth_service.py")
+        .find(|h| h.name == "services/auth_service.py::AuthService.get_me")
         .unwrap();
-    assert_eq!(hit.line, Some(10));
-    assert!(hit.via.contains("get_me"), "{}", hit.via);
-    assert!(impact::render(&r).contains("services/auth_service.py:10"));
+    assert_eq!((hit.label.as_str(), hit.line), ("Symbol", Some(10)));
+    assert!(impact::render(&r).contains("services/auth_service.py::AuthService.get_me:10"));
 }

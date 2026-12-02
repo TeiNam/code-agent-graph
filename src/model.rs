@@ -3,14 +3,18 @@
 use std::collections::BTreeMap;
 
 /// "앞쪽이 뒤쪽에 의존한다" 방향의 관계 타입. 영향 범위는 이 관계들만 따라간다.
-pub const DEPENDENCY_TYPES: [&str; 7] = [
+pub const DEPENDENCY_TYPES: [&str; 11] = [
     "IMPORTS",
     "HANDLED_IN",
+    "HANDLED_BY",
     "MAKES",
     "CALLS",
     "DECLARED_IN",
     "READS",
     "WRITES",
+    "USES",
+    "EXTENDS",
+    "OVERRIDES",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

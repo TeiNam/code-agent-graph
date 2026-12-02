@@ -1,6 +1,8 @@
 //! 추출한 사실을 그래프에 쓸 노드·관계 행으로 바꾼다. 스토어를 모르는 순수 변환이다.
 
-use crate::model::{ApiCallFact, Confidence, EndpointFact, Problem, ProblemKind, RepoFacts};
+use crate::model::{
+    ApiCallFact, Confidence, EndpointFact, Problem, ProblemKind, RepoFacts, SymbolFact,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 레포 하나와 그 추출 결과.
@@ -23,6 +25,10 @@ pub struct NodeRow {
     pub line: u32,
     /// 종류별 추가 속성.
     pub extra: Vec<(&'static str, String)>,
+    /// 심볼의 끝 줄. 심볼이 아니면 0.
+    pub end_line: u32,
+    /// 심볼을 내보내는가. 심볼이 아니면 `false`.
+    pub exported: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +40,10 @@ pub struct EdgeRow {
     pub column_unknown: bool,
     pub function: String,
     pub line: u32,
+    /// `IMPORTS`: 통째로 가져와 무엇을 쓰는지 풀 수 없다.
+    pub opaque: bool,
+    /// `IMPORTS`: 통째로 재내보낸다(`export * from`, `from x import *`).
+    pub reexport_all: bool,
 }
 
 /// 레포 이름이 붙은 문제.
@@ -61,6 +71,34 @@ fn endpoint_name(endpoint: &EndpointFact) -> String {
 
 fn call_name(call: &ApiCallFact) -> String {
     format!("{}:{}", call.file, call.line)
+}
+
+/// 심볼 노드의 이름: `파일::심볼`.
+pub fn symbol_name(file: &str, name: &str) -> String {
+    format!("{file}::{name}")
+}
+
+/// 이름마다 앞뒤에 `|` 를 붙인 한 줄(`|save|get|`). `CONTAINS '|save|'` 로 찾는다.
+pub fn name_list(names: &[String]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("|{}|", names.join("|"))
+}
+
+/// 사용처가 나가는 노드: 그 함수가 파일의 심볼이면 심볼, 아니면(모듈 수준) 파일.
+fn origin(repo: &RepoInput, file: &str, function: &str) -> String {
+    let is_symbol = !function.is_empty()
+        && repo
+            .facts
+            .symbols
+            .iter()
+            .any(|symbol| symbol.file == file && symbol.name == function);
+    if is_symbol {
+        uid(repo.path, "Symbol", &symbol_name(file, function))
+    } else {
+        uid(repo.path, "File", file)
+    }
 }
 
 struct Builder {
@@ -95,7 +133,35 @@ impl Builder {
             file: at.0.to_string(),
             line: at.1,
             extra,
+            end_line: 0,
+            exported: false,
         });
+    }
+
+    fn symbol(&mut self, repo: &RepoInput, symbol: &SymbolFact) {
+        let name = symbol_name(&symbol.file, &symbol.name);
+        let extra = vec![
+            ("symbol_kind", symbol.kind.as_str().to_string()),
+            ("signature", symbol.signature.clone()),
+            ("doc", symbol.doc.clone()),
+            ("parent", symbol.parent.clone()),
+            ("unresolved_calls", name_list(&symbol.unresolved_calls)),
+        ];
+        let before = self.rows.nodes.len();
+        self.node_with(repo, "Symbol", &name, (&symbol.file, symbol.line), extra);
+        // 같은 이름이 두 번 선언되면 처음 것만 남는다.
+        if self.rows.nodes.len() == before {
+            return;
+        }
+        if let Some(node) = self.rows.nodes.last_mut() {
+            node.end_line = symbol.end_line;
+            node.exported = symbol.exported;
+        }
+        self.edge(
+            "DEFINES",
+            uid(repo.path, "File", &symbol.file),
+            uid(repo.path, "Symbol", &name),
+        );
     }
 
     fn edge(&mut self, rel: &'static str, from: String, to: String) {
@@ -124,6 +190,8 @@ impl Builder {
             column_unknown,
             function: function.to_string(),
             line,
+            opaque: false,
+            reexport_all: false,
         });
     }
 
@@ -145,6 +213,7 @@ pub fn build(repos: &[RepoInput]) -> GraphRows {
     for repo in repos {
         files_and_imports(&mut builder, repo);
         tables(&mut builder, repo);
+        symbols(&mut builder, repo);
         endpoints_and_calls(&mut builder, repo);
         for problem in &repo.facts.problems {
             builder.problem(repo, problem.clone());
@@ -162,11 +231,37 @@ fn files_and_imports(builder: &mut Builder, repo: &RepoInput) {
     for file in &repo.facts.files {
         builder.node_with(repo, "File", file, (file, 0), vec![("path", file.clone())]);
     }
-    for (from, to) in &repo.facts.imports {
+    for pair in &repo.facts.imports {
+        let (from, to) = pair;
+        let before = builder.rows.edges.len();
         builder.edge(
             "IMPORTS",
             uid(repo.path, "File", from),
             uid(repo.path, "File", to),
+        );
+        if builder.rows.edges.len() == before {
+            continue;
+        }
+        if let Some(edge) = builder.rows.edges.last_mut() {
+            edge.opaque = repo.facts.opaque_imports.contains(pair);
+            edge.reexport_all = repo.facts.star_reexports.contains(pair);
+        }
+    }
+}
+
+fn symbols(builder: &mut Builder, repo: &RepoInput) {
+    for symbol in &repo.facts.symbols {
+        builder.symbol(repo, symbol);
+    }
+    for link in &repo.facts.links {
+        builder.edge_with(
+            link.kind.as_str(),
+            origin(repo, &link.file, &link.from),
+            uid(repo.path, "Symbol", &symbol_name(&link.to_file, &link.to)),
+            Confidence::High,
+            false,
+            "",
+            link.line,
         );
     }
 }
@@ -213,11 +308,14 @@ fn endpoints_and_calls(builder: &mut Builder, repo: &RepoInput) {
             (&endpoint.file, endpoint.line),
             extra,
         );
-        builder.edge(
-            "HANDLED_IN",
-            uid(repo.path, "Endpoint", &name),
-            uid(repo.path, "File", &endpoint.file),
-        );
+        // 핸들러 심볼을 찾으면 `HANDLED_BY` 만, 못 찾으면 `HANDLED_IN` 만(한 사실은 한 곳에서만).
+        let handler = origin(repo, &endpoint.file, &endpoint.handler);
+        let rel = if handler == uid(repo.path, "File", &endpoint.file) {
+            "HANDLED_IN"
+        } else {
+            "HANDLED_BY"
+        };
+        builder.edge(rel, uid(repo.path, "Endpoint", &name), handler);
     }
     for call in &repo.facts.api_calls {
         let name = call_name(call);
@@ -229,7 +327,7 @@ fn endpoints_and_calls(builder: &mut Builder, repo: &RepoInput) {
         builder.node_with(repo, "ApiCall", &name, (&call.file, call.line), extra);
         builder.edge(
             "MAKES",
-            uid(repo.path, "File", &call.file),
+            origin(repo, &call.file, &call.function),
             uid(repo.path, "ApiCall", &name),
         );
     }
@@ -252,7 +350,7 @@ fn table_uses(builder: &mut Builder, repo: &RepoInput, owners: &BTreeMap<&str, &
             continue;
         };
         let rel = if found.write { "WRITES" } else { "READS" };
-        let from = uid(repo.path, "File", &found.file);
+        let from = origin(repo, &found.file, &found.function);
         let targets: Vec<(String, bool)> = if found.columns.is_empty() {
             vec![(uid(owner, "Table", &found.table), true)]
         } else {

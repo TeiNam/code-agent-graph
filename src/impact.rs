@@ -188,10 +188,16 @@ pub fn target_uids(store: &mut Store, app: &AppRef, target: &Target) -> Result<V
              RETURN n.uid",
             params([app_uid, ("name", s(&target.display()))]),
         )?,
-        Target::File { repo, path } => store.run(
-            "MATCH (n:Extracted {uid: $uid}) RETURN n.uid",
-            params([("uid", s(&uid(&repo_path(app, repo), "File", path)))]),
-        )?,
+        // 파일 자신과 그 파일이 정의한 모든 심볼.
+        Target::File { repo, path } => {
+            let file = || params([("uid", s(&uid(&repo_path(app, repo), "File", path)))]);
+            let own = store.run("MATCH (n:File {uid: $uid}) RETURN n.uid", file())?;
+            let defined = store.run(
+                "MATCH (:File {uid: $uid})-[:DEFINES]->(n:Symbol) RETURN n.uid",
+                file(),
+            )?;
+            [own, defined].concat()
+        }
         Target::Table(table) => {
             let tables = store.run(
                 "MATCH (t:Table {app: $app, name: $name}) RETURN t.uid",
@@ -204,10 +210,13 @@ pub fn target_uids(store: &mut Store, app: &AppRef, target: &Target) -> Result<V
             [tables, columns].concat()
         }
         Target::Repo(name) => store.run(
-            "MATCH (f:File {repo: $repo}) RETURN f.uid",
+            "MATCH (f:Extracted {repo: $repo}) WHERE f.kind IN ['File', 'Symbol'] RETURN f.uid",
             params([("repo", s(&repo_path(app, name)))]),
         )?,
-        Target::App => store.run("MATCH (f:File {app: $app}) RETURN f.uid", params([app_uid]))?,
+        Target::App => store.run(
+            "MATCH (f:Extracted {app: $app}) WHERE f.kind IN ['File', 'Symbol'] RETURN f.uid",
+            params([app_uid]),
+        )?,
     };
     Ok(rows.iter().map(|row| text(&row[0])).collect())
 }
@@ -355,11 +364,12 @@ fn walk(
             reached.insert(step.uid.clone(), (low, unknown));
             frontier.push(step.uid);
             result.akeys.push(step.akey);
-            // 의존하는 파일은 그 사용처의 줄과 함수를 보여 준다.
-            let is_use_site = direction == Direction::Dependents && step.hit.label == "File";
+            // 의존하는 파일·심볼은 그 사용처의 줄을, 파일은 함수도 보여 준다.
+            let is_user = matches!(step.hit.label.as_str(), "File" | "Symbol");
+            let is_use_site = direction == Direction::Dependents && is_user;
             let place = match step.edge_function.as_str() {
                 "" => String::new(),
-                function if is_use_site => format!(" ({function})"),
+                function if is_use_site && step.hit.label == "File" => format!(" ({function})"),
                 _ => String::new(),
             };
             let line = if is_use_site && step.edge_line > 0 {
@@ -474,8 +484,8 @@ pub fn impact(
 
 fn hit_line(hit: &Hit) -> String {
     let place = match (hit.label.as_str(), hit.line) {
-        ("File", Some(line)) => format!("{}:{line}", hit.name),
-        ("File", None) | ("ApiCall", _) => hit.name.clone(),
+        ("File" | "Symbol", Some(line)) => format!("{}:{line}", hit.name),
+        ("File" | "Symbol", None) | ("ApiCall", _) => hit.name.clone(),
         (_, Some(line)) => format!("{}  {}:{line}", hit.name, hit.file),
         (_, None) => format!("{}  {}", hit.name, hit.file),
     };
