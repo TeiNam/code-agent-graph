@@ -226,3 +226,18 @@ fn search_finds_symbols() {
     let hit = hits.iter().find(|h| h.target == GET_ME).unwrap();
     impact::parse_target(&mut s, &app, &common::app_root(&dir), &hit.target).unwrap();
 }
+
+#[test]
+fn note_on_a_class_shows_for_its_methods() {
+    let dir = common::fixture();
+    let (mut s, app, _) = common::indexed(&dir);
+    let root = common::app_root(&dir);
+    let mut target = |raw: &str| impact::parse_target(&mut s, &app, &root, raw).unwrap();
+    let (class, method) = (
+        target("be/services/word_service.py::WordService"),
+        target("be/services/word_service.py::WordService.add"),
+    );
+    let id = notes::add_note(&mut s, &app, &[class], "클래스 기록", NoteKind::Rule).unwrap();
+    let r = impact::impact(&mut s, &app, &method, vec![]).unwrap();
+    assert!(r.notes.iter().any(|n| n.id == id), "{:?}", r.notes.len());
+}

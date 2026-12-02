@@ -245,6 +245,14 @@ fn file_key_of_symbol(key: &str) -> Option<String> {
     Some(format!("{project}|File|{file}"))
 }
 
+/// 메서드 심볼의 키에서 그 클래스의 키.
+fn class_key_of_method(key: &str) -> Option<String> {
+    let (head, symbol) = key.split_once("|Symbol|")?.1.split_once("::")?;
+    let (class, _) = symbol.rsplit_once('.')?;
+    let project = key.split_once("|Symbol|")?.0;
+    Some(format!("{project}|Symbol|{head}::{class}"))
+}
+
 /// 대상과 그 주변(`akeys`), 그리고 앱·레포 자체에 붙은 기록.
 pub fn notes_around(
     store: &mut Store,
@@ -256,7 +264,10 @@ pub fn notes_around(
     let nearby: Vec<String> = [akeys_of(store, &start)?, akeys.to_vec()].concat();
     let keys: BTreeSet<String> = nearby
         .iter()
-        .filter_map(|key| table_key_of_column(key).or_else(|| file_key_of_symbol(key)))
+        .flat_map(|key| {
+            let wider = table_key_of_column(key).or_else(|| file_key_of_symbol(key));
+            wider.into_iter().chain(class_key_of_method(key))
+        })
         .chain(nearby.iter().cloned())
         .chain([app_akey(&app.name)])
         .chain(app.repos.iter().map(|repo| repo_akey(&repo.project)))

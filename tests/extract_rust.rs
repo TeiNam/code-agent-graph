@@ -468,3 +468,29 @@ fn sql_with_escapes_keeps_its_words_apart() {
     let who: Vec<_> = f.table_uses.iter().map(|u| u.function.as_str()).collect();
     assert_eq!(who, ["a", "b"]);
 }
+
+#[test]
+fn clone_on_a_shared_pointer_is_not_the_inner_types_clone() {
+    let f = mini(&[(
+        "src/lib.rs",
+        "pub struct S;\nimpl S {\n    pub fn clone(&self) -> S { S }\n    pub fn go(&self) {}\n}\n\
+         pub fn run(v: &Arc<S>) { let _ = v.clone(); v.go(); }\n",
+    )]);
+    assert_eq!(
+        link_lines(&f, "USES", "src/lib.rs::run"),
+        ["src/lib.rs::S", "src/lib.rs::S.go"]
+    );
+    assert_eq!(calls(&f, "run"), ["clone"]);
+}
+
+#[test]
+fn self_path_inside_an_inline_module_is_that_module() {
+    let f = mini(&[(
+        "src/lib.rs",
+        "fn helper() {}\nmod inner {\n    fn helper() {}\n    pub fn run() { self::helper(); }\n}\n",
+    )]);
+    assert_eq!(
+        link_lines(&f, "USES", "src/lib.rs::inner.run"),
+        ["src/lib.rs::inner.helper"]
+    );
+}

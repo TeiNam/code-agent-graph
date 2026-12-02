@@ -249,3 +249,57 @@ fn commonjs_default_functions_barrels_and_quoted_keys_resolve() {
     assert_eq!(link_lines(&f, "USES", "work.js::work"), ["work.js::helper"]);
     assert!(symbol(&f, "work.js", "work").exported);
 }
+
+#[test]
+fn only_top_level_exports_count_and_esm_is_required_as_a_namespace() {
+    let f = mini(&[
+        (
+            "cond.js",
+            "class A {\n  static run() {}\n}\nclass B {\n  static run() {}\n}\n\
+             module.exports = A;\nif (process.env.X) {\n  module.exports = B;\n}\n",
+        ),
+        (
+            "esm.mjs",
+            "export default class D {\n  static run() {}\n}\nexport function run() {}\n",
+        ),
+        (
+            "app.js",
+            "const cond = require('./cond');\nconst esm = require('./esm.mjs');\n\
+             function main() {\n  cond.run();\n  esm.run();\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        link_lines(&f, "USES", "app.js::main"),
+        ["cond.js::A.run", "esm.mjs::run"]
+    );
+}
+
+#[test]
+fn overload_signatures_and_method_values_are_read_correctly() {
+    let f = mini(&[
+        (
+            "a.ts",
+            "export function f(a: string): void;\nexport function f(a: number): void;\n\
+             export function f(a: any) {}\n\
+             export class AuthService {\n  getMe() {}\n  name = '';\n}\n",
+        ),
+        (
+            "b.ts",
+            "import { AuthService } from './a';\n\
+             export function pass(s: AuthService, cb: (x: unknown) => void) {\n  cb(s.getMe);\n}\n",
+        ),
+    ]);
+    // 오버로드 선언의 이름은 읽기가 아니다.
+    assert!(
+        !f.links
+            .iter()
+            .any(|l| l.file == "a.ts" && l.from.is_empty()),
+        "{:?}",
+        f.links
+    );
+    // 타입을 아는 수신자의 메서드를 값으로 넘겨도 사용이다.
+    assert_eq!(
+        link_lines(&f, "USES", "b.ts::pass"),
+        ["a.ts::AuthService", "a.ts::AuthService.getMe"]
+    );
+}

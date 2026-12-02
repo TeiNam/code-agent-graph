@@ -2,6 +2,7 @@
 
 use super::python_symbols::{is_field, receiver_class};
 use super::resolve::{RawRef, RefKind};
+use super::rust_symbols::WRAPPED;
 use super::sql::is_sql;
 use super::tree::{children, line, text};
 use std::collections::{HashMap, HashSet};
@@ -9,6 +10,8 @@ use tree_sitter::Node;
 
 const SELF_TYPE: &str = "Self";
 const PATH_SEPARATOR: &str = "::";
+/// `Arc`·`Rc`·`Box` 자신이 답하는 메서드. 안쪽 타입의 같은 이름 메서드가 아니다.
+const WRAPPER_METHODS: [&str; 1] = ["clone"];
 /// 지역 이름을 선언하는 노드와 그 패턴이 든 필드. `None` 이면 노드 전체가 패턴이다.
 const BINDERS: [(&str, Option<&str>); 6] = [
     ("parameter", Some("pattern")),
@@ -140,12 +143,16 @@ fn method_kind(receiver: Option<(&str, &str)>, name: &str, walk: &Walk, place: &
             name,
             is_call: true,
         },
-        (_, Some(class)) => RefKind::Typed {
-            class: class.clone(),
-            name,
-        },
+        (_, Some(class))
+            if !(class.starts_with(WRAPPED) && WRAPPER_METHODS.contains(&name.as_str())) =>
+        {
+            RefKind::Typed {
+                class: class.trim_start_matches(WRAPPED).to_string(),
+                name,
+            }
+        }
         // 지역 변수가 아닌 이름(`CONFIG.get()`)은 그 심볼로도 잇는다.
-        (Some(("identifier", raw)), None) if !place.locals.contains(raw) => RefKind::Member {
+        (Some(("identifier", raw)), _) if !place.locals.contains(raw) => RefKind::Member {
             object: raw.to_string(),
             name,
             is_call: true,
