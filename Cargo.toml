@@ -1,0 +1,21 @@
+[package]
+name = "real-graph"
+version = "0.1.0"
+edition = "2021"
+description = "레포를 넘는 연결을 그래프 DB 에 기억해 연계 수정을 돕는 CLI 겸 MCP 서버"
+license = "Apache-2.0"
+
+[lib]
+name = "real_graph"
+path = "src/lib.rs"
+
+[[bin]]
+name = "real-graph"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+relate = { git = "https://github.com/relatedb/relate", rev = "59845e33b02b706e932dceb911abfaf698150b1a", version = "1.5.1" }
+
+[dev-dependencies]
+tempfile = "3.27.0"
