@@ -18,3 +18,13 @@ pub struct NoteView {
 pub fn orphans(_store: &mut Store, _app: &AppRef) -> Result<Vec<NoteView>> {
     Ok(Vec::new())
 }
+
+/// 대상과 그 주변(`akeys`)에 붙은 기록.
+pub fn notes_around(
+    _store: &mut Store,
+    _app: &AppRef,
+    _target: &crate::impact::Target,
+    _akeys: &[String],
+) -> Result<Vec<NoteView>> {
+    Ok(Vec::new())
+}
