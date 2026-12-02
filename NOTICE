@@ -5,7 +5,8 @@ React 컴포넌트와 훅을 어떻게 알아보는지)은 아래 프로젝트�
 코드를 그대로 옮긴 부분은 없다.
 
   codegraph — https://github.com/colbymchenry/codegraph (확인한 커밋 0ae1ecd)
-  참조한 곳: codegraph-kernel/src/python.rs, codegraph-kernel/src/tsjs/,
+  참조한 곳: codegraph-kernel/src/python.rs, codegraph-kernel/src/rustlang.rs,
+            codegraph-kernel/src/tsjs/,
             src/resolution/frameworks/react.ts
 
 codegraph 의 라이선스:

@@ -240,7 +240,7 @@ pub(super) struct Receivers {
 /// 수신자 표의 키. `self.x` 는 클래스 안 어디서나 같고, 그 밖의 이름은 감싸는 심볼 안에서만 통한다.
 pub(super) fn receiver_key(scope: &str, receiver: &str) -> String {
     let is_own = OWN_PREFIXES.iter().any(|own| receiver.starts_with(own));
-    let scope = match scope.split_once('.') {
+    let scope = match scope.rsplit_once('.') {
         Some((class, _)) if is_own => class,
         _ => scope,
     };

@@ -194,7 +194,7 @@ impl<'a> Index<'a> {
     fn is_class(&self, found: &Found) -> bool {
         matches!(
             self.kind(found),
-            Some(SymbolKind::Class | SymbolKind::Interface)
+            Some(SymbolKind::Class | SymbolKind::Interface | SymbolKind::Enum)
         )
     }
 

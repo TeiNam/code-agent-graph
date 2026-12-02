@@ -4,6 +4,9 @@ pub mod python;
 mod python_routes;
 mod python_symbols;
 pub mod resolve;
+pub mod rust;
+mod rust_refs;
+mod rust_symbols;
 pub mod sql;
 mod tree;
 pub mod typescript;
@@ -16,7 +19,7 @@ use ignore::WalkBuilder;
 use std::path::Path;
 
 /// 추출 대상 확장자.
-pub const SOURCE_EXTENSIONS: [&str; 4] = ["py", "ts", "tsx", "sql"];
+pub const SOURCE_EXTENSIONS: [&str; 5] = ["py", "ts", "tsx", "rs", "sql"];
 
 /// `.gitignore` 에 없어도 항상 건너뛰는 폴더.
 const SKIPPED_DIRS: [&str; 5] = ["node_modules", ".venv", "venv", "__pycache__", "target"];
@@ -75,5 +78,6 @@ pub fn repo(root: &Path, known: &KnownTables) -> Result<RepoFacts> {
     };
     Ok(sql_facts
         .merge(python::extract(root, &files, known))
+        .merge(rust::extract(root, &files, known))
         .merge(typescript::extract(root, &files)))
 }
