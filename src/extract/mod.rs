@@ -4,7 +4,10 @@ pub mod python;
 mod python_routes;
 pub mod sql;
 mod tree;
+pub mod typescript;
+mod typescript_calls;
 
+use crate::model::{KnownTables, RepoFacts, Schema};
 use anyhow::{Context, Result};
 use ignore::WalkBuilder;
 use std::path::Path;
@@ -46,4 +49,28 @@ fn has_source_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
+}
+
+/// 레포 하나의 DDL 만 읽는다. 인덱서가 앱 전체의 테이블 목록을 먼저 만들 때 쓴다.
+pub fn schema_of(root: &Path) -> Result<Schema> {
+    Ok(sql::read_schema(root, &walk(root)?).0)
+}
+
+/// 레포 하나를 추출한다.
+pub fn repo(root: &Path, known: &KnownTables) -> Result<RepoFacts> {
+    let files = walk(root)?;
+    let (schema, problems) = sql::read_schema(root, &files);
+    let sql_facts = RepoFacts {
+        files: files
+            .iter()
+            .filter(|f| f.ends_with(".sql"))
+            .cloned()
+            .collect(),
+        schema,
+        problems,
+        ..RepoFacts::default()
+    };
+    Ok(sql_facts
+        .merge(python::extract(root, &files, known))
+        .merge(typescript::extract(root, &files)))
 }

@@ -20,6 +20,7 @@ relate = { git = "https://github.com/relatedb/relate", rev = "59845e33b02b706e93
 sqlparser = "0.64.0"
 tree-sitter = "0.27.2"
 tree-sitter-python = "0.25.0"
+tree-sitter-typescript = "0.23.2"
 
 [dev-dependencies]
 tempfile = "3.27.0"
