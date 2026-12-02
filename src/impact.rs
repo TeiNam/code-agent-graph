@@ -181,7 +181,7 @@ fn shape_of(app: &AppRef, raw: &str) -> Result<Option<Target>> {
 }
 
 /// `raw` 를 파일로 읽을 수 있는 (레포 이름, 레포 기준 경로) 후보.
-fn file_candidates(app: &AppRef, cwd: &Path, raw: &str) -> BTreeSet<(String, String)> {
+pub(crate) fn file_candidates(app: &AppRef, cwd: &Path, raw: &str) -> BTreeSet<(String, String)> {
     let joined = cwd.join(raw);
     let absolute = joined.canonicalize().unwrap_or(joined);
     let mut candidates = BTreeSet::new();
@@ -197,7 +197,12 @@ fn file_candidates(app: &AppRef, cwd: &Path, raw: &str) -> BTreeSet<(String, Str
     candidates
 }
 
-fn file_target(store: &mut Store, app: &AppRef, cwd: &Path, raw: &str) -> Result<Option<Target>> {
+pub(crate) fn file_target(
+    store: &mut Store,
+    app: &AppRef,
+    cwd: &Path,
+    raw: &str,
+) -> Result<Option<Target>> {
     let mut found = Vec::new();
     for (repo, path) in file_candidates(app, cwd, raw) {
         let target = Target::File { repo, path };
@@ -215,7 +220,7 @@ fn file_target(store: &mut Store, app: &AppRef, cwd: &Path, raw: &str) -> Result
     }
 }
 
-fn repo_path(app: &AppRef, name: &str) -> String {
+pub(crate) fn repo_path(app: &AppRef, name: &str) -> String {
     app.repos
         .iter()
         .find(|repo| repo.name == name)

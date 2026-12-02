@@ -7,5 +7,6 @@ pub mod mcp;
 pub mod model;
 pub mod notes;
 pub mod ops;
+pub mod outline;
 pub mod registry;
 pub mod store;

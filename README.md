@@ -20,6 +20,7 @@ cargo install --path .
 cd ~/projects/english-note      # repos.txt 가 있는 홈 폴더, 또는 git 레포 하나
 real-graph add .                # 등록하고 인덱싱한다
 real-graph impact user.nickname # 이 컬럼을 고치면 따라 확인할 곳
+real-graph outline be/services/auth_service.py  # 파일을 열지 않고 구조 보기
 ```
 
 `impact` 의 대상은 다음 중 하나다.
@@ -27,6 +28,7 @@ real-graph impact user.nickname # 이 컬럼을 고치면 따라 확인할 곳
 | 대상 | 예 |
 |---|---|
 | 파일 | `be/services/auth_service.py` |
+| 심볼(함수·메서드·클래스·컴포넌트) | `be/services/auth_service.py::AuthService.get_me` |
 | 엔드포인트 | `"GET /api/v2/auth/me"` |
 | 테이블, 컬럼 | `user`, `user.nickname` |
 | 레포, 앱 | `repo:be`, `app` |
@@ -41,10 +43,11 @@ real-graph impact user.nickname # 이 컬럼을 고치면 따라 확인할 곳
 | `real-graph add --app <이름> <경로>...` | 떨어져 있는 레포 폴더들을 한 앱으로 묶는다 |
 | `real-graph index` | 다시 인덱싱한다 (조회할 때 파일이 바뀌었으면 자동으로 한다) |
 | `real-graph impact <대상>` | 영향 범위를 보여 준다 |
-| `real-graph search <검색어>` | 이름·경로 일부로 대상을 찾는다 |
+| `real-graph outline <파일\|폴더\|repo:이름>` | 파일이면 심볼의 시그니처·줄 범위·읽고 쓰는 테이블·부르는 곳과 불리는 곳을, 폴더면 파일별 최상위 심볼 이름을 보여 준다 |
+| `real-graph search <검색어>` | 이름·경로 일부로 대상(파일, 심볼, 엔드포인트, 테이블·컬럼)을 찾는다 |
 | `real-graph note <내용> --on <대상> --kind <종류>` | 대상에 기록을 붙인다. `--on` 은 여러 번 줄 수 있고, 종류는 `rule`·`pitfall`·`review`·`summary` |
 | `real-graph forget <id>` | 기록을 지운다 |
-| `real-graph status` | 레포 상태, 해석하지 못한 것, 대상 없는 기록을 보여 준다 |
+| `real-graph status` | 레포 상태, 심볼 수, 해석하지 못한 것, 대상 없는 기록을 보여 준다 |
 | `real-graph serve` | stdio MCP 서버로 실행한다 |
 
 앱은 실행한 폴더로 정해진다. 다른 앱을 보려면 `--app <이름>` 을 준다.
@@ -54,7 +57,9 @@ real-graph impact user.nickname # 이 컬럼을 고치면 따라 확인할 곳
 
 | 스택 | 추출하는 것 |
 |---|---|
-| FastAPI (`*.py`) | `APIRouter`·`include_router` 접두를 이어 붙인 엔드포인트, import |
+| Python (`*.py`) | 심볼(함수, 클래스, 메서드, 모듈 수준 대문자 상수)과 시그니처·줄 범위·docstring 첫 줄, 심볼 사이의 사용·상속·재정의 |
+| FastAPI (`*.py`) | `APIRouter`·`include_router` 접두를 이어 붙인 엔드포인트와 그 핸들러, import |
+| TypeScript·React (`*.ts`, `*.tsx`) | 심볼(함수, 클래스, 메서드, 인터페이스, 타입, enum, 내보낸 상수, 컴포넌트, 훅)과 사용·상속·재정의. JSX 와 타입 표기도 사용으로 본다 |
 | axios·fetch (`*.ts`, `*.tsx`) | API 호출과 baseURL, import (재내보내기와 동적 import 포함) |
 | MySQL (`*.sql`, Python 안의 SQL 문자열) | 테이블·컬럼, 어느 파일이 무엇을 읽고 쓰는지. `db.select("table", …)` 같은 헬퍼 호출도 잡는다 |
 
@@ -62,7 +67,10 @@ real-graph impact user.nickname # 이 컬럼을 고치면 따라 확인할 곳
 
 ## 한계
 
-- **레포 안은 파일 단위다.** 엔드포인트가 열 개인 라우트 파일은 열 개가 모두 영향 범위에 들어간다. 놓치는 것보다 넓게 잡는다.
+- **Python·TypeScript·React 는 심볼 단위다.** 함수·메서드를 고치면 그것을 부르는 심볼만 따라온다. 확실히 풀리는 사용(같은 파일, import, `self`/`this`, 타입을 아는 수신자)만 확정으로 잇는다.
+- **수신자를 모르는 호출은 이름만 일치로 나온다.** `repo.save()` 처럼 `repo` 의 타입을 모르면 이름이 `save` 인 메서드의 영향 범위에 `(이름만 일치)` 로 들어간다. `get`·`save` 같은 흔한 이름은 결과가 길어진다.
+- **무엇을 쓰는지 모르는 import 는 파일 단위로 남는다.** 모듈을 통째로 가져와 값으로 넘기거나 동적 import 하는 파일은 `(심볼 미상)` 으로 나온다. 좁히다가 놓치지 않기 위해서다.
+- **변수 타입 추론은 하지 않는다.** 같은 이름의 지역 변수가 모듈 수준 심볼을 가리면 틀린 연결이 생길 수 있고, 수신자 타입은 파일 전체에서 이름으로만 모은다.
 - **해석하지 못한 것은 버리지 않고 센다.** 경로가 변수인 호출, 풀리지 않는 별칭 import, 파싱하지 못한 파일은 `status` 에 나오고 `impact` 의 범위에 개수로 나온다. 0 이 아니면 그만큼 빠진 연결이 있을 수 있다.
 - **실행 때 조립되는 SQL 은 테이블까지만 안다.** f-string 이나 `+` 로 이은 SQL 은 "확신 낮음·컬럼 미상" 으로 이어지고, 테이블 이름조차 찾지 못하면 `status` 에 문제로 나온다. 스키마 파일에 `CREATE TABLE` 이 없는 테이블도 같다.
 - **한 레포는 한 앱에만 등록한다.** 이미 다른 앱에 속한 폴더를 등록하면 오류가 난다.
@@ -82,7 +90,7 @@ real-graph impact user.nickname # 이 컬럼을 고치면 따라 확인할 곳
 claude --plugin-dir /path/to/real-graph
 ```
 
-MCP 도구 `impact`, `note`, `forget`, `search` 와, 언제 그것을 부를지 알려 주는 스킬이 들어 있다.
+MCP 도구 `impact`, `outline`, `note`, `forget`, `search` 와, 언제 그것을 부를지 알려 주는 스킬이 들어 있다.
 
 ## Codex
 

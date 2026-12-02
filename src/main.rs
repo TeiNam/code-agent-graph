@@ -37,7 +37,14 @@ enum Command {
     },
     /// 대상을 고치면 따라 확인할 곳을 보여 준다
     Impact {
-        /// 파일 경로, "GET /api/v2/…", table, table.column, repo:<이름>, app
+        /// 파일 경로, 파일::심볼, "GET /api/v2/…", table, table.column, repo:<이름>, app
+        target: String,
+        #[arg(long)]
+        app: Option<String>,
+    },
+    /// 파일·폴더의 구조(심볼, 시그니처, 쓰는 곳)를 파일을 열지 않고 보여 준다
+    Outline {
+        /// 파일 경로, 폴더 경로, repo:<이름>
         target: String,
         #[arg(long)]
         app: Option<String>,
@@ -93,6 +100,7 @@ fn run(cli: Cli) -> Result<String> {
         } => ops::add_group(&home, &name, &paths),
         Command::Index { app } => ops::index(&home, &cwd, app.as_deref()),
         Command::Impact { target, app } => ops::impact(&home, &cwd, app.as_deref(), &target),
+        Command::Outline { target, app } => ops::outline(&home, &cwd, app.as_deref(), &target),
         Command::Note {
             text,
             targets,

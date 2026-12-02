@@ -164,3 +164,65 @@ fn blank_note_and_bad_kind_are_rejected() {
     assert!(notes::add_note(&mut s, &app, &[Target::App], "  \n", NoteKind::Rule).is_err());
     assert!("memo".parse::<NoteKind>().is_err());
 }
+
+// ---- 심볼 ----
+
+const GET_ME: &str = "be/services/auth_service.py::AuthService.get_me";
+
+#[test]
+fn notes_on_a_symbol_show_for_the_symbol_and_its_file() {
+    let dir = common::fixture();
+    let (mut s, app, _) = common::indexed(&dir);
+    let root = common::app_root(&dir);
+    let mut target = |raw: &str| impact::parse_target(&mut s, &app, &root, raw).unwrap();
+    let (symbol, file, other) = (
+        target(GET_ME),
+        target("be/services/auth_service.py"),
+        target("be/services/base_service.py::BaseService.audit"),
+    );
+    let on_symbol = notes::add_note(
+        &mut s,
+        &app,
+        std::slice::from_ref(&symbol),
+        "심볼 기록",
+        NoteKind::Pitfall,
+    )
+    .unwrap();
+    let on_file = notes::add_note(
+        &mut s,
+        &app,
+        std::slice::from_ref(&file),
+        "파일 기록",
+        NoteKind::Rule,
+    )
+    .unwrap();
+    let mut ids = |t: &Target| -> Vec<String> {
+        let r = impact::impact(&mut s, &app, t, vec![]).unwrap();
+        r.notes.iter().map(|n| n.id.clone()).collect()
+    };
+    for seen in [ids(&symbol), ids(&file)] {
+        assert!(
+            seen.contains(&on_symbol) && seen.contains(&on_file),
+            "{seen:?}"
+        );
+    }
+    assert!(ids(&other).is_empty());
+    // 파일에 붙인 기록은 파일 하나에만 붙는다(그 안의 심볼마다 복제되지 않는다).
+    let shown = impact::render(&impact::impact(&mut s, &app, &file, vec![]).unwrap());
+    assert!(
+        shown.contains("파일 기록 (") && shown.contains(", services/auth_service.py)"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn search_finds_symbols() {
+    let dir = common::fixture();
+    let (mut s, app, _) = common::indexed(&dir);
+    let hits = notes::search(&mut s, &app, "get_me").unwrap();
+    let shown = notes::render_search(&hits);
+    assert!(shown.contains(&format!("[Symbol] {GET_ME}\n")), "{shown}");
+    // 검색 결과의 target 은 그대로 impact 에 넘길 수 있다.
+    let hit = hits.iter().find(|h| h.target == GET_ME).unwrap();
+    impact::parse_target(&mut s, &app, &common::app_root(&dir), &hit.target).unwrap();
+}

@@ -1,4 +1,4 @@
-//! stdio MCP 서버. 도구 네 개가 `ops` 를 그대로 부른다.
+//! stdio MCP 서버. 도구 다섯 개가 `ops` 를 그대로 부른다.
 
 use crate::ops;
 use anyhow::{Context, Result};
@@ -17,7 +17,15 @@ pub struct Server {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ImpactArgs {
-    /// 파일 경로, `GET /api/v2/…` 형태의 엔드포인트, `table`, `table.column`, `repo:<이름>`, `app`
+    /// 파일 경로, `파일::심볼`, `GET /api/v2/…` 형태의 엔드포인트, `table`, `table.column`, `repo:<이름>`, `app`
+    pub target: String,
+    /// 현재 폴더가 속한 앱이 아닌 다른 앱을 볼 때의 앱 이름
+    pub app: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OutlineArgs {
+    /// 파일 경로, 폴더 경로, `repo:<이름>`
     pub target: String,
     /// 현재 폴더가 속한 앱이 아닌 다른 앱을 볼 때의 앱 이름
     pub app: Option<String>,
@@ -67,13 +75,24 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "파일·엔드포인트·테이블·컬럼을 고치기 전에 호출한다. 레포를 넘어 따라 확인할 위치와 관련 기록을 돌려준다. target 예: `be/services/auth_service.py`, `GET /api/v2/auth/me`, `user`, `user.nickname`."
+        description = "파일·함수·엔드포인트·테이블·컬럼을 고치기 전에 호출한다. 레포를 넘어 따라 확인할 위치와 관련 기록을 돌려준다. target 예: `be/services/auth_service.py`, `be/services/auth_service.py::AuthService.get_me`, `GET /api/v2/auth/me`, `user`, `user.nickname`."
     )]
     async fn impact(
         &self,
         Parameters(args): Parameters<ImpactArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         self.call(move |home, cwd| ops::impact(home, cwd, args.app.as_deref(), &args.target))
+            .await
+    }
+
+    #[tool(
+        description = "파일을 열기 전에 호출한다. 파일이면 함수·클래스·컴포넌트의 시그니처, 줄 범위, 읽고 쓰는 테이블, 부르는 곳과 불리는 곳을, 폴더나 `repo:<이름>` 이면 파일별 최상위 심볼 이름을 돌려준다."
+    )]
+    async fn outline(
+        &self,
+        Parameters(args): Parameters<OutlineArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(move |home, cwd| ops::outline(home, cwd, args.app.as_deref(), &args.target))
             .await
     }
 
@@ -105,7 +124,9 @@ impl Server {
         self.call(move |home, _| ops::forget(home, &args.id)).await
     }
 
-    #[tool(description = "이름·경로 일부로 대상을 찾는다. 결과의 target 을 impact 에 넘긴다.")]
+    #[tool(
+        description = "이름·경로 일부로 대상(파일, 함수·클래스 같은 심볼, 엔드포인트, 테이블·컬럼)을 찾는다. 결과의 target 을 impact 에 넘긴다."
+    )]
     async fn search(
         &self,
         Parameters(args): Parameters<SearchArgs>,

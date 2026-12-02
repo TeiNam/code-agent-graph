@@ -47,7 +47,7 @@ fn cli_note_takes_several_targets() {
 }
 
 #[test]
-fn mcp_server_lists_four_tools_and_answers_impact() {
+fn mcp_server_lists_five_tools_and_answers_impact() {
     let dir = common::fixture();
     let (home, root) = (dir.path().join("home"), common::app_root(&dir));
     common::run_cli(&home, &root, &["add", "."]);
@@ -68,8 +68,8 @@ fn mcp_server_lists_four_tools_and_answers_impact() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names.len(), 4);
-    for n in ["impact", "note", "forget", "search"] {
+    assert_eq!(names.len(), 5);
+    for n in ["impact", "note", "forget", "search", "outline"] {
         assert!(names.contains(&n));
     }
     assert!(replies[2]["result"]["content"][0]["text"]
@@ -81,4 +81,37 @@ fn mcp_server_lists_four_tools_and_answers_impact() {
         .as_str()
         .unwrap()
         .contains("찾지 못했습니다"));
+}
+
+#[test]
+fn cli_and_mcp_expose_outline() {
+    let dir = common::fixture();
+    let (home, root) = (dir.path().join("home"), common::app_root(&dir));
+    common::run_cli(&home, &root, &["add", "."]);
+    let out = common::run_cli(&home, &root, &["outline", "be/services/auth_service.py"]);
+    let shown = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        out.status.success() && shown.contains("class AuthService"),
+        "{out:?}"
+    );
+    let replies = common::mcp_session(
+        &home,
+        &root,
+        &[
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"outline","arguments":{"target":"be/services/auth_service.py"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"impact","arguments":{"target":"be/services/auth_service.py::AuthService.get_me"}}}"#,
+        ],
+    );
+    assert_eq!(
+        replies[1]["result"]["content"][0]["text"].as_str().unwrap(),
+        shown
+    );
+    assert!(replies[2]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("ReportService.build"));
+    let status = common::run_cli(&home, &root, &["status"]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("심볼 "));
 }

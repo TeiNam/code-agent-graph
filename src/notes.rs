@@ -238,6 +238,13 @@ fn table_key_of_column(key: &str) -> Option<String> {
     Some(format!("{project}|Table|{table}"))
 }
 
+/// 심볼 키에서 그 파일의 키. 파일에 붙인 기록은 그 안의 심볼을 볼 때도 나온다.
+fn file_key_of_symbol(key: &str) -> Option<String> {
+    let (project, rest) = key.split_once("|Symbol|")?;
+    let (file, _) = rest.split_once("::")?;
+    Some(format!("{project}|File|{file}"))
+}
+
 /// 대상과 그 주변(`akeys`), 그리고 앱·레포 자체에 붙은 기록.
 pub fn notes_around(
     store: &mut Store,
@@ -249,7 +256,7 @@ pub fn notes_around(
     let nearby: Vec<String> = [akeys_of(store, &start)?, akeys.to_vec()].concat();
     let keys: BTreeSet<String> = nearby
         .iter()
-        .filter_map(|key| table_key_of_column(key))
+        .filter_map(|key| table_key_of_column(key).or_else(|| file_key_of_symbol(key)))
         .chain(nearby.iter().cloned())
         .chain([app_akey(&app.name)])
         .chain(app.repos.iter().map(|repo| repo_akey(&repo.project)))
@@ -296,7 +303,7 @@ pub fn search(store: &mut Store, app: &AppRef, query: &str) -> Result<Vec<Search
     }
     let rows = store.run(
         "MATCH (n:Extracted {app: $app}) \
-         WHERE n.kind IN ['File', 'Endpoint', 'Table', 'Column'] \
+         WHERE n.kind IN ['File', 'Endpoint', 'Table', 'Column', 'Symbol'] \
            AND toLower(n.name) CONTAINS toLower($query) \
          RETURN n.kind, n.repo, n.name ORDER BY n.kind, n.name LIMIT $limit",
         params([
@@ -315,7 +322,7 @@ pub fn search(store: &mut Store, app: &AppRef, query: &str) -> Result<Vec<Search
                 .find(|repo| repo.path.to_string_lossy() == repo_path)
                 .map(|repo| repo.name.clone())
                 .unwrap_or(repo_path);
-            let target = if label == "File" {
+            let target = if label == "File" || label == "Symbol" {
                 format!("{repo}/{name}")
             } else {
                 name.clone()

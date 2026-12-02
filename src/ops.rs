@@ -29,8 +29,9 @@ fn pick_app(store: &mut Store, cwd: &Path, app: Option<&str>) -> Result<AppRef> 
 
 fn render_summary(app: &str, summary: &IndexSummary) -> String {
     format!(
-        "앱 {app} 인덱싱 완료\n  파일 {}\n  엔드포인트 {}\n  테이블 {}\n  짝지은 호출 {}/{}\n  문제 {}개 (`real-graph status` 로 확인)\n",
+        "앱 {app} 인덱싱 완료\n  파일 {}\n  심볼 {}\n  엔드포인트 {}\n  테이블 {}\n  짝지은 호출 {}/{}\n  문제 {}개 (`real-graph status` 로 확인)\n",
         summary.files,
+        summary.symbols,
         summary.endpoints,
         summary.tables,
         summary.matched_calls,
@@ -116,6 +117,12 @@ pub fn impact(home: &Path, cwd: &Path, app: Option<&str>, target: &str) -> Resul
     let target = impact::parse_target(&mut fresh.store, &fresh.app, cwd, target)?;
     let report = impact::impact(&mut fresh.store, &fresh.app, &target, fresh.stale)?;
     Ok(impact::render(&report))
+}
+
+pub fn outline(home: &Path, cwd: &Path, app: Option<&str>, target: &str) -> Result<String> {
+    let mut fresh = fresh(home, cwd, app)?;
+    let shown = crate::outline::outline(&mut fresh.store, &fresh.app, cwd, target)?;
+    Ok(stale_warning(&fresh.stale) + &shown)
 }
 
 pub fn search(home: &Path, cwd: &Path, app: Option<&str>, query: &str) -> Result<String> {
