@@ -237,6 +237,7 @@ fn cycles_terminate() {
   - 식별자 읽기 → `Name`(대입 왼쪽, 매개변수 이름, 속성 이름은 제외)
   - `a.b` → `Member { object: "a", name: "b", is_call }` (`a` 가 단순 식별자일 때). `self.b` → `SelfMember`.
   - 수신자 타입: 파일 전체에서 `X = Cls(...)`, `self.X = Cls(...)`, 매개변수 `X: Cls` 를 모아 `수신자 글자("x", "self.x") → 클래스 이름` 표를 만든다. `self.x = x` 이고 `x: Cls` 면 `self.x` 도 `Cls`. 같은 수신자에 클래스가 둘이면 표에서 뺀다. 표에 있는 수신자의 `recv.m` → `Typed`.
+  - 바로 만든 객체의 호출 `Cls(...).m()` → `Typed { class: "Cls", name: "m" }` (TS 의 `new Cls().m()` 도 같다).
   - 그 밖의 `expr.m()` → `Member { object: <식의 글자>, name: "m", is_call: true }`.
 - `bases`: `class S(Base, mod.Other)` 의 인자 글자 그대로.
 - `bindings`: 기존 import 해석(`Binding::Symbol`/`Module`)을 `resolve::Binding` 으로 옮긴다. `from a import *` → `star_sources`. `importlib.import_module("a.b")`, `__import__("a")` 의 문자열 인자가 레포 파일로 풀리면 `dynamic_imports`.
