@@ -157,3 +157,17 @@ fn truncation_keeps_the_nearest_hits() {
     assert!(out.contains("services/near.py"), "{out}");
     assert!(out.contains("… 외 2개"), "{out}");
 }
+
+#[test]
+fn file_hits_carry_the_line_and_function_of_the_use() {
+    let dir = common::fixture();
+    let r = report(&dir, "user.nickname");
+    let hit = r
+        .dependents
+        .iter()
+        .find(|h| h.label == "File" && h.name == "services/auth_service.py")
+        .unwrap();
+    assert_eq!(hit.line, Some(10));
+    assert!(hit.via.contains("get_me"), "{}", hit.via);
+    assert!(impact::render(&r).contains("services/auth_service.py:10"));
+}

@@ -2,7 +2,7 @@ mod common;
 
 use real_graph::extract::sql::{known_tables, read_schema};
 use real_graph::extract::{python, walk};
-use real_graph::model::{ProblemKind, RepoFacts};
+use real_graph::model::{Confidence, ProblemKind, RepoFacts};
 
 fn facts(dir: &tempfile::TempDir) -> RepoFacts {
     let root = common::app_root(dir).join("be");
@@ -107,4 +107,184 @@ fn broken_files_are_problems_and_extraction_continues() {
         .map(|p| p.file.as_str())
         .collect();
     assert!(files.contains(&"services/bad_syntax.py") && files.contains(&"services/bad_bytes.py"));
+}
+
+const USER_DDL: &str = "CREATE TABLE user (user_id int, email varchar(50));\n";
+
+fn mini(files: &[(&str, &str)]) -> RepoFacts {
+    let dir = common::tree(files);
+    let listed = walk(dir.path()).unwrap();
+    let (schema, _) = read_schema(dir.path(), &listed);
+    python::extract(dir.path(), &listed, &known_tables(&[&schema]))
+}
+
+fn uses(f: &RepoFacts) -> Vec<(String, Vec<String>, Confidence)> {
+    f.table_uses
+        .iter()
+        .map(|u| (u.table.clone(), u.columns.clone(), u.confidence))
+        .collect()
+}
+
+#[test]
+fn interpolated_sql_is_table_level_and_low() {
+    let f = mini(&[
+        ("schema.sql", USER_DDL),
+        (
+            "svc.py",
+            "def q(db, cols, cond):\n    return db.run(f\"SELECT {cols} FROM user WHERE user_id = %s AND {cond}\")\n",
+        ),
+    ]);
+    assert_eq!(uses(&f), [("user".to_string(), vec![], Confidence::Low)]);
+}
+
+#[test]
+fn helper_select_also_links_the_whole_table() {
+    let f = mini(&[
+        ("schema.sql", USER_DDL),
+        (
+            "svc.py",
+            "def q(db):\n    return db.select(\"user\", where={\"user_id\": 1})\n",
+        ),
+    ]);
+    let got = uses(&f);
+    assert!(
+        got.contains(&(
+            "user".to_string(),
+            vec!["user_id".to_string()],
+            Confidence::High
+        )),
+        "{got:?}"
+    );
+    assert!(
+        got.contains(&("user".to_string(), vec![], Confidence::High)),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn sql_joined_with_plus_is_read_as_one() {
+    let f = mini(&[
+        ("schema.sql", USER_DDL),
+        ("svc.py", "QUERY = \"SELECT email \" + \"FROM user\"\n"),
+    ]);
+    assert_eq!(
+        uses(&f),
+        [(
+            "user".to_string(),
+            vec!["email".to_string()],
+            Confidence::High
+        )]
+    );
+}
+
+#[test]
+fn sql_with_no_known_table_is_a_problem() {
+    let f = mini(&[
+        ("schema.sql", USER_DDL),
+        (
+            "svc.py",
+            "def q(db, t):\n    return db.run(f\"SELECT * FROM {t}\")\n",
+        ),
+    ]);
+    assert!(f.table_uses.is_empty());
+    assert!(
+        f.problems
+            .iter()
+            .any(|p| p.what.contains("SQL") && p.line == 2),
+        "{:?}",
+        f.problems
+    );
+}
+
+#[test]
+fn imports_resolve_under_a_package_root() {
+    let f = mini(&[
+        ("app/services/s.py", "def q():\n    pass\n"),
+        (
+            "app/routes/r.py",
+            "from services.s import q\nfrom services.missing import x\nimport os\n",
+        ),
+    ]);
+    assert_eq!(
+        f.imports,
+        [(
+            "app/routes/r.py".to_string(),
+            "app/services/s.py".to_string()
+        )]
+    );
+    let unresolved: Vec<_> = f
+        .problems
+        .iter()
+        .filter(|p| p.kind == ProblemKind::UnresolvedImport)
+        .collect();
+    assert_eq!(unresolved.len(), 1, "{:?}", f.problems);
+    assert!(unresolved[0].what.contains("services.missing"));
+}
+
+fn paths(f: &RepoFacts) -> Vec<String> {
+    f.endpoints
+        .iter()
+        .map(|e| format!("{} {}", e.method, e.path))
+        .collect()
+}
+
+#[test]
+fn router_included_twice_yields_both_paths() {
+    let f = mini(&[(
+        "main.py",
+        "from fastapi import APIRouter\na = APIRouter(prefix=\"/a\")\nb = APIRouter(prefix=\"/b\")\n\
+         r = APIRouter(prefix=\"/r\")\na.include_router(r)\nb.include_router(r)\n\n@r.get(\"/x\")\ndef x():\n    pass\n",
+    )]);
+    assert_eq!(paths(&f), ["GET /a/r/x", "GET /b/r/x"]);
+}
+
+#[test]
+fn non_literal_prefix_and_unknown_include_are_problems() {
+    let f = mini(&[(
+        "main.py",
+        "from fastapi import APIRouter, FastAPI\nPREFIX = \"/v1\"\napp = FastAPI()\nr = APIRouter(prefix=PREFIX)\n\
+         app.include_router(r, prefix=PREFIX)\napp.include_router(make_router())\n",
+    )]);
+    let what: Vec<_> = f
+        .problems
+        .iter()
+        .map(|p| (p.line, p.what.as_str()))
+        .collect();
+    assert!(
+        what.iter().any(|(l, w)| *l == 4 && w.contains("접두")),
+        "{what:?}"
+    );
+    assert!(
+        what.iter().any(|(l, w)| *l == 5 && w.contains("접두")),
+        "{what:?}"
+    );
+    assert!(
+        what.iter()
+            .any(|(l, w)| *l == 6 && w.contains("include_router")),
+        "{what:?}"
+    );
+}
+
+#[test]
+fn api_route_yields_one_endpoint_per_method() {
+    let f = mini(&[(
+        "main.py",
+        "from fastapi import APIRouter\nr = APIRouter()\n\n@r.api_route(\"/multi\", methods=[\"GET\", \"POST\"])\ndef multi():\n    pass\n\n\
+         @r.api_route(\"/dyn\", methods=METHODS)\ndef dyn():\n    pass\n",
+    )]);
+    assert_eq!(paths(&f), ["GET /multi", "POST /multi"]);
+    assert!(f.problems.iter().any(|p| p.line == 8), "{:?}", f.problems);
+}
+
+#[test]
+fn table_named_inside_an_interpolation_is_linked_with_low_confidence() {
+    let f = mini(&[
+        ("schema.sql", USER_DDL),
+        (
+            "svc.py",
+            "def q(db):\n    return db.run(f\"SELECT email FROM {DB_TABLES['user']} WHERE user_id = %s\")\n",
+        ),
+    ]);
+    assert_eq!(uses(&f), [("user".to_string(), vec![], Confidence::Low)]);
+    assert!(f.problems.is_empty(), "{:?}", f.problems);
 }

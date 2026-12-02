@@ -161,6 +161,19 @@ pub fn save(store: &mut Store, app: &AppSpec) -> Result<AppRef> {
         .as_ref()
         .map(|root| root.to_string_lossy().to_string())
         .unwrap_or_default();
+    // 노드 uid 가 레포 경로로 시작하므로 한 경로가 두 앱에 들어가면 그래프가 섞인다.
+    let taken = store.run(
+        "MATCH (a:App)-[:HAS_REPO]->(r:Repo) WHERE r.uid IN $paths AND a.uid <> $uid \
+         RETURN r.uid, a.name LIMIT 1",
+        params([("uid", s(&app.uid)), ("paths", list(paths.clone()))]),
+    )?;
+    if let Some(row) = taken.first() {
+        bail!(
+            "{} 는 이미 앱 {} 에 속해 있습니다. 한 레포는 한 앱에만 등록할 수 있습니다.",
+            text(&row[0]),
+            text(&row[1])
+        );
+    }
     store.transaction(|store| {
         store.run(
             "MERGE (a:App {uid: $uid}) SET a.name = $name, a.root = $root, a.akey = $akey",

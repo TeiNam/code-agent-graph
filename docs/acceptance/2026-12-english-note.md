@@ -15,13 +15,14 @@
 | 전체 인덱싱 | 약 0.4초 |
 | `impact` 1회 | 약 0.03초 |
 
-문제 83개: 짝 없는 엔드포인트 49, 짝 없는 호출 29, 파싱 실패 5, 미해석 호출 0, 미해석 import 0.
+문제 137개: 짝 없는 엔드포인트 49, 짝 없는 호출 29, 파싱 실패 59, 미해석 호출 0, 미해석 import 0.
+파싱 실패 59개 중 54개는 "SQL 문자열에서 알려진 테이블을 찾지 못함"(아래), 5개는 TS 부분 문법 오류다.
 
 ## 조회 세 가지
 
 - `impact "GET /api/v2/auth/me"` — "따라 확인할 곳" 에 `fe/src/api/v2/auth.ts:167` 과 그 파일을 import 하는
   화면들이 나온다. 의존 쪽에는 `be/apis/routes/v2/auth.py` → `services/auth_service.py` → `user` 등 테이블.
-- `impact user` — `be/services/user_profile_service.py`(`READS → user.update_at`)가 나온다. 전체 427건 중
+- `impact user` — `be/services/user_profile_service.py:64`(`READS → user.update_at (get_profile)`)가 나온다. 전체 427건 중
   가까운 200건을 보여 주고 "… 외 227개" 로 끊는다.
 - `impact fe/src/api/v2/vocabulary.ts` — 의존 쪽에 BE 엔드포인트 14개와 `vocabulary`,
   `vocabulary_meaning`, `vocabulary_review_log` 테이블이 나온다.
@@ -39,6 +40,19 @@
    인자에서 호스트를 버린다 (`bare_axios_with_host_expression_keeps_only_the_path`).
 4. `impact` 의 200줄 제한이 레포 순서로 잘려 테이블을 직접 읽는 BE 파일이 숨었다 → 가까운 것부터 남긴다
    (`truncation_keeps_the_nearest_hits`).
+
+## 전체 검토 뒤 다시 돌린 결과
+
+최종 검토에서 나온 조용한 누락들을 고친 뒤 다시 인덱싱했다. 짝지은 호출·테이블 수는 그대로이고,
+전에는 보이지 않던 것이 `Problem` 으로 드러났다.
+
+- **SQL 은 있는데 테이블을 잇지 못한 곳 54개.** 눈으로 확인한 원인은 둘이다.
+  - `small_talk`, `community_post`, `community_comment` 는 코드가 쓰지만 `be/sql/schema.sql` 에
+    `CREATE TABLE` 이 없다(`community_service.py` 18곳, `english_bot.py` 10곳 등).
+  - `f"… FROM {DB_TABLES['conversation']}"` 는 키(`conversation`)와 실제 테이블 이름
+    (`conversation_session`)이 달라 정적으로 풀 수 없다(`chat_manager.py` 15곳). 키와 이름이 같은
+    `chat_history`, `prompt_template` 은 확신 낮음으로 이어진다.
+- `'update_at'` 같은 식별자 문자열을 SQL 로 오인하던 것을 고쳤다(가짜 `WRITES` 연결이 사라짐).
 
 ## 눈으로 확인한 표본
 
@@ -75,3 +89,5 @@
   `Usage.tsx`)는 tree-sitter 가 JSX 텍스트의 `&` 등에서 부분 오류를 낸 것이다. 나머지 부분은 추출되지만
   줄 번호가 1로만 나와 어디가 깨졌는지 알기 어렵다.
 - 넓게 쓰이는 테이블은 결과가 수백 건이다(`user` 427건). 거리 제한 옵션 후보.
+- `DB_TABLES` 같은 "키 → 테이블 이름" 상수 사전을 따라가면 위 15곳이 이어진다.
+- schema.sql 에 없는 테이블은 english-note 쪽에서 DDL 을 채워야 이어진다.

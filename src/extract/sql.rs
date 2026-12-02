@@ -8,6 +8,7 @@ use sqlparser::tokenizer::{Token, Tokenizer};
 use std::path::Path;
 
 const SQL_STARTS: [&str; 6] = ["SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE", "WITH"];
+const TABLE_CLAUSES: [&str; 4] = ["FROM", "INTO", "UPDATE", "JOIN"];
 const READ_STARTS: [&str; 2] = ["SELECT", "WITH"];
 
 /// SQL 문자열 하나가 테이블 하나를 쓰는 방식.
@@ -58,42 +59,91 @@ fn read_file(file: &str, text: &str, tables: &mut Vec<TableDecl>, problems: &mut
 }
 
 /// `;` 로 나눈 문장 중 `CREATE TABLE` 로 시작하는 것과 그 시작 줄.
-// shortcut: 문자열 리터럴 안의 `;` 는 고려하지 않는다. DDL 의 COMMENT 에 `;` 가
-// 들어가 파싱 실패가 보이면 토크나이저 기반 분할로 바꾼다(실패는 Problem 으로 드러난다).
 fn create_table_statements(text: &str) -> Vec<(u32, String)> {
+    statements(text)
+        .into_iter()
+        .filter(|(_, body)| starts_with_words(body, &["CREATE", "TABLE"]))
+        .collect()
+}
+
+/// 주석을 지우고 `;` 로 나눈 문장과 그 시작 줄. 따옴표 안의 `;` 와 주석 기호는 건드리지 않는다.
+///
+/// MySQL 버전 주석(`/*!50100 … */`)도 지운다. `SHOW CREATE TABLE` 덤프의 파티션·FULLTEXT
+/// 파서 절이 여기 들어가는데 sqlparser 가 읽지 못하고, 컬럼 정의는 담지 않는다.
+fn statements(text: &str) -> Vec<(u32, String)> {
     let mut found = Vec::new();
-    let mut line = 1u32;
-    for chunk in text.split(';') {
-        let lines_in_chunk = chunk.matches('\n').count() as u32;
-        if let Some((offset, body)) = strip_leading_noise(chunk) {
-            if starts_with_words(body, &["CREATE", "TABLE"]) {
-                found.push((line + offset, body.to_string()));
+    let mut body = String::new();
+    let (mut line, mut start) = (1u32, 0u32);
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' | '"' | '`' => {
+                body.push(ch);
+                line += copy_quoted(&mut chars, ch, &mut body);
+            }
+            '-' if chars.peek() == Some(&'-') => skip_line(&mut chars),
+            '#' => skip_line(&mut chars),
+            '/' if chars.peek() == Some(&'*') => line += skip_block(&mut chars),
+            ';' => {
+                found.push((start, std::mem::take(&mut body)));
+                start = 0;
+            }
+            _ => {
+                if ch == '\n' {
+                    line += 1;
+                }
+                if start == 0 && !ch.is_whitespace() {
+                    start = line;
+                }
+                if start != 0 {
+                    body.push(ch);
+                }
             }
         }
-        line += lines_in_chunk;
+        if start == 0 && !body.is_empty() {
+            start = line;
+        }
     }
+    found.push((start, body));
+    found.retain(|(_, body)| !body.trim().is_empty());
     found
 }
 
-/// 앞쪽의 빈 줄과 `--`·`#` 주석 줄을 건너뛴 본문과, 건너뛴 줄 수.
-fn strip_leading_noise(chunk: &str) -> Option<(u32, &str)> {
-    let mut offset = 0u32;
-    let mut rest = chunk;
-    loop {
-        let trimmed = rest.trim_start_matches([' ', '\t', '\r']);
-        if let Some(after) = trimmed.strip_prefix('\n') {
-            offset += 1;
-            rest = after;
-        } else if trimmed.starts_with("--") || trimmed.starts_with('#') {
-            let end = trimmed.find('\n')?;
-            offset += 1;
-            rest = &trimmed[end + 1..];
-        } else if trimmed.is_empty() {
-            return None;
-        } else {
-            return Some((offset, trimmed));
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// 닫는 따옴표까지 그대로 옮긴다. 돌려주는 값은 지나간 줄 수.
+fn copy_quoted(chars: &mut Chars, quote: char, body: &mut String) -> u32 {
+    let mut lines = 0;
+    while let Some(ch) = chars.next() {
+        body.push(ch);
+        match ch {
+            '\\' => body.extend(chars.next()),
+            '\n' => lines += 1,
+            _ if ch == quote => break,
+            _ => {}
         }
     }
+    lines
+}
+
+/// 줄 끝 직전까지 버린다(줄바꿈은 남겨 줄 수를 세게 한다).
+fn skip_line(chars: &mut Chars) {
+    while chars.peek().is_some_and(|ch| *ch != '\n') {
+        chars.next();
+    }
+}
+
+/// `*/` 까지 버린다. 돌려주는 값은 지나간 줄 수.
+fn skip_block(chars: &mut Chars) -> u32 {
+    let (mut lines, mut previous) = (0, ' ');
+    for ch in chars.by_ref() {
+        if previous == '*' && ch == '/' {
+            break;
+        }
+        lines += u32::from(ch == '\n');
+        previous = ch;
+    }
+    lines
 }
 
 fn starts_with_words(text: &str, words: &[&str]) -> bool {
@@ -104,8 +154,7 @@ fn starts_with_words(text: &str, words: &[&str]) -> bool {
 }
 
 fn parse_create_table(statement: &str) -> Option<(String, Vec<ColumnDef>)> {
-    let statement = without_versioned_comments(statement);
-    let parsed = Parser::parse_sql(&MySqlDialect {}, &statement).ok()?;
+    let parsed = Parser::parse_sql(&MySqlDialect {}, statement).ok()?;
     let Some(Statement::CreateTable(create)) = parsed.into_iter().next() else {
         return None;
     };
@@ -120,21 +169,6 @@ fn parse_create_table(statement: &str) -> Option<(String, Vec<ColumnDef>)> {
         })
         .collect();
     Some((table, columns))
-}
-
-/// MySQL 버전 주석(`/*!50100 … */`)을 지운다. `SHOW CREATE TABLE` 덤프의 파티션·
-/// FULLTEXT 파서 절이 여기 들어가는데 sqlparser 가 읽지 못하고, 컬럼 정의는 담지 않는다.
-fn without_versioned_comments(statement: &str) -> String {
-    let mut kept = String::new();
-    let mut rest = statement;
-    while let Some(start) = rest.find("/*!") {
-        kept.push_str(&rest[..start]);
-        rest = match rest[start..].find("*/") {
-            Some(end) => &rest[start + end + 2..],
-            None => "",
-        };
-    }
-    kept + rest
 }
 
 pub fn known_tables(schemas: &[&Schema]) -> KnownTables {
@@ -155,13 +189,22 @@ pub fn is_sql(text: &str) -> bool {
     first_word(text).is_some_and(|word| SQL_STARTS.contains(&word.as_str()))
 }
 
+/// SQL 문자열이 테이블을 가리키는 절(`FROM`, `INTO`, `UPDATE`, `JOIN`)을 갖는가.
+pub fn names_a_table(sql: &str) -> bool {
+    sql.split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .any(|word| {
+            TABLE_CLAUSES
+                .iter()
+                .any(|clause| word.eq_ignore_ascii_case(clause))
+        })
+}
+
+/// 공백으로 끝나는 첫 단어. `update_at` 같은 식별자나 한 단어짜리 문자열은 SQL 이 아니다.
 fn first_word(text: &str) -> Option<String> {
-    let word: String = text
-        .trim_start()
-        .chars()
-        .take_while(|ch| ch.is_ascii_alphabetic())
-        .collect();
-    (!word.is_empty()).then(|| word.to_ascii_uppercase())
+    let (word, _) = text.trim_start().split_once(char::is_whitespace)?;
+    word.chars()
+        .all(|ch| ch.is_ascii_alphabetic())
+        .then(|| word.to_ascii_uppercase())
 }
 
 /// SQL 문자열이 쓰는 알려진 테이블과 컬럼.
@@ -204,6 +247,13 @@ fn from_tokens(tokens: &[Token], known: &KnownTables, write: bool) -> Vec<SqlUse
             }
         })
         .collect()
+}
+
+/// 실행 때 조립되는 SQL(f-string, `+`): 테이블 이름이 단어로 나오는지만 본다.
+/// `{TABLES['user']}` 처럼 따옴표 안에 든 이름도 잡아야 해서 토큰이 아니라 글자로 본다.
+pub fn analyze_dynamic_sql(sql: &str, known: &KnownTables) -> Vec<SqlUse> {
+    let write = first_word(sql).is_some_and(|word| !READ_STARTS.contains(&word.as_str()));
+    from_text(sql, known, write)
 }
 
 /// 토큰화에 실패한 SQL: 테이블 이름이 단어로 나오는지만 본다.

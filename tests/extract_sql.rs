@@ -107,3 +107,34 @@ fn mysql_versioned_comments_do_not_hide_tables() {
         .collect();
     assert_eq!(names, vec![("note", 2), ("log", 2)]);
 }
+
+#[test]
+fn comments_do_not_hide_tables() {
+    let dir = common::tree(&[(
+        "schema.sql",
+        "/* 블록 주석 */\nCREATE TABLE blockc (id int);\n-- 주석; 세미콜론\nCREATE TABLE semic (id int COMMENT 'a;b');\n",
+    )]);
+    let (schema, problems) = read_schema(dir.path(), &["schema.sql".to_string()]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let got: Vec<(&str, u32)> = schema
+        .tables
+        .iter()
+        .map(|t| (t.table.as_str(), t.line))
+        .collect();
+    assert_eq!(got, vec![("blockc", 2), ("semic", 4)]);
+}
+
+#[test]
+fn identifiers_that_start_like_sql_are_not_sql() {
+    use real_graph::extract::sql::is_sql;
+    for text in [
+        "update_at",
+        "delete_flag",
+        "selected",
+        "with-credentials",
+        "Update",
+    ] {
+        assert!(!is_sql(text), "{text}");
+    }
+    assert!(is_sql("  select\n  * from user"));
+}

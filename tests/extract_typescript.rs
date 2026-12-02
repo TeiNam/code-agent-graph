@@ -138,5 +138,87 @@ fn bare_axios_with_host_expression_keeps_only_the_path() {
     .unwrap();
     let f = typescript::extract(dir.path(), &["api.ts".to_string()]);
     let paths: Vec<Option<&str>> = f.api_calls.iter().map(|c| c.path.as_deref()).collect();
-    assert_eq!(paths, vec![Some("/api/v2/auth/refresh"), Some("/api/ping")]);
+    // 리터럴 외부 호스트는 fetch 와 같이 API 호출로 보지 않는다.
+    assert_eq!(paths, vec![Some("/api/v2/auth/refresh")]);
+}
+
+fn mini(files: &[(&str, &str)]) -> RepoFacts {
+    let dir = common::tree(files);
+    typescript::extract(dir.path(), &walk(dir.path()).unwrap())
+}
+
+#[test]
+fn unresolvable_client_call_with_a_path_is_reported() {
+    let f = mini(&[(
+        "a.ts",
+        "class S {\n  load() { return this.http.get('/auth/me'); }\n}\n\
+         export const f = (id: number) => mystery.post(`/x/${id}`);\n\
+         const m = new Map(); m.get('key');\n",
+    )]);
+    let got: Vec<_> = f
+        .api_calls
+        .iter()
+        .map(|c| (c.line, c.path.clone()))
+        .collect();
+    assert_eq!(got, [(2, None), (4, None)]);
+    let reported = f
+        .problems
+        .iter()
+        .filter(|p| p.kind == ProblemKind::UnresolvedCall)
+        .count();
+    assert_eq!(reported, 2, "{:?}", f.problems);
+}
+
+#[test]
+fn barrel_reexport_and_anonymous_default_client_resolve() {
+    let f = mini(&[
+        (
+            "client.ts",
+            "import axios from 'axios';\nexport default axios.create({ baseURL: '/api/v2' });\n",
+        ),
+        ("index.ts", "export { default as api } from './client';\n"),
+        (
+            "use.ts",
+            "import { api } from './index';\nexport const me = () => api.get('/auth/me');\n",
+        ),
+    ]);
+    let got: Vec<_> = f.api_calls.iter().map(|c| c.path.as_deref()).collect();
+    assert_eq!(got, [Some("/api/v2/auth/me")], "{:?}", f.problems);
+}
+
+#[test]
+fn base_url_and_js_extension_imports_resolve_or_report() {
+    let f = mini(&[
+        ("src/api/client.ts", "export const a = 1;\n"),
+        ("src/api/word.ts", "export default 1;\n"),
+        (
+            "src/pages/p.ts",
+            "import { a } from 'api/client';\nimport w from '../api/word.js';\nimport z from './nope';\n\
+             import q from 'api/missing';\nimport r from 'react';\nimport './p.css';\n",
+        ),
+    ]);
+    let to: Vec<_> = f.imports.iter().map(|(_, to)| to.as_str()).collect();
+    assert_eq!(to, ["src/api/client.ts", "src/api/word.ts"]);
+    let lines: Vec<_> = f
+        .problems
+        .iter()
+        .filter(|p| p.kind == ProblemKind::UnresolvedImport)
+        .map(|p| p.line)
+        .collect();
+    assert_eq!(lines, [3, 4], "{:?}", f.problems);
+}
+
+#[test]
+fn unknown_base_url_matches_by_suffix() {
+    let f = mini(&[(
+        "a.ts",
+        "import axios from 'axios';\nconst c = axios.create({ baseURL: import.meta.env.VITE_API_URL });\n\
+         export const me = () => c.get('/auth/me');\n",
+    )]);
+    let got: Vec<_> = f
+        .api_calls
+        .iter()
+        .map(|c| (c.path.as_deref(), c.suffix_only))
+        .collect();
+    assert_eq!(got, [(Some("/auth/me"), true)]);
 }

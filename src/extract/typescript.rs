@@ -10,7 +10,16 @@ use tree_sitter::Node;
 const HTTP_METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 const MODULE_SUFFIXES: [&str; 5] = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
 /// 풀리지 않으면 외부 패키지가 아니라 "놓친 import" 로 보고할 접두.
-const ALIAS_PREFIXES: [&str; 3] = ["@/", "~/", "src/"];
+const ALIAS_PREFIXES: [&str; 5] = ["./", "../", "@/", "~/", "src/"];
+/// ESM 식으로 적은 확장자. 실제 파일은 `.ts`·`.tsx` 다.
+const EMITTED_EXTENSIONS: [&str; 2] = [".js", ".jsx"];
+/// 코드가 아닌 import. 풀리지 않아도 놓친 것이 아니다.
+const ASSET_EXTENSIONS: [&str; 16] = [
+    "css", "scss", "sass", "less", "svg", "png", "jpg", "jpeg", "gif", "webp", "ico", "json", "md",
+    "woff", "woff2", "txt",
+];
+/// 이름 없는 `export default axios.create(…)` 를 가리키는 이름.
+const ANONYMOUS_DEFAULT: &str = "default";
 
 /// import 한 이름이 원래 파일에서 무엇이었나.
 #[derive(Debug, Clone)]
@@ -26,8 +35,8 @@ pub(super) struct TsFile {
     pub imports: Vec<String>,
     /// 지역 이름 → (파일, 원래 이름)
     pub bindings: HashMap<String, (String, Imported)>,
-    /// `const X = axios.create({ baseURL })` 의 (X, 접두)
-    pub clients: Vec<(String, String)>,
+    /// `const X = axios.create({ baseURL })` 의 (X, baseURL). baseURL 이 리터럴이 아니면 `None`.
+    pub clients: Vec<(String, Option<String>)>,
     pub default_export: Option<String>,
     /// `const v = C.getUri()` 의 v → C
     pub uri_vars: HashMap<String, String>,
@@ -168,7 +177,7 @@ fn callee_of(call: Node) -> Option<Node> {
     Some(function)
 }
 
-/// `X.method(...)` 이면 (X, method). X 가 단순 식별자일 때만.
+/// `X.method(...)` 이면 (X, method). X 는 `this.http` 같은 식일 수도 있다.
 fn member_call<'a>(call: Node, source: &'a str) -> Option<(&'a str, &'a str)> {
     let function = callee_of(call)?;
     if function.kind() != "member_expression" {
@@ -176,7 +185,22 @@ fn member_call<'a>(call: Node, source: &'a str) -> Option<(&'a str, &'a str)> {
     }
     let object = function.child_by_field_name("object")?;
     let property = function.child_by_field_name("property")?;
-    (object.kind() == "identifier").then(|| (text(object, source), text(property, source)))
+    Some((text(object, source), text(property, source)))
+}
+
+/// `axios.create({ baseURL })` 호출이면 그 baseURL. 리터럴이 아니면 안쪽이 `None`.
+fn created_client(call: Node, source: &str) -> Option<Option<String>> {
+    if call.kind() != "call_expression" || member_call(call, source) != Some(("axios", "create")) {
+        return None;
+    }
+    let base = call_arguments(call)
+        .first()
+        .filter(|options| options.kind() == "object")
+        .and_then(|options| object_value(*options, "baseURL", source));
+    Some(match base {
+        Some(base) => literal(base, source),
+        None => Some(String::new()),
+    })
 }
 
 // ---- import ----
@@ -187,39 +211,77 @@ fn add_import(out: &mut TsFile, file: &str) {
     }
 }
 
-/// 지정자를 레포 안 파일로 푼다.
-fn resolve_specifier(files: &BTreeSet<&str>, current: &str, specifier: &str) -> Option<String> {
-    let base = if specifier.starts_with("./") || specifier.starts_with("../") {
+/// 지정자가 가리킬 수 있는 레포 기준 경로들(확장자 붙이기 전).
+fn specifier_bases(current: &str, specifier: &str) -> Vec<String> {
+    if specifier.starts_with("./") || specifier.starts_with("../") {
         let mut parts: Vec<&str> = current.split('/').collect();
         parts.pop();
         for segment in specifier.split('/') {
             match segment {
                 "." | "" => {}
-                ".." => {
-                    parts.pop()?;
-                }
+                ".." if parts.pop().is_none() => return Vec::new(),
+                ".." => {}
                 other => parts.push(other),
             }
         }
-        parts.join("/")
-    } else if let Some(rest) = specifier
+        return vec![parts.join("/")];
+    }
+    if let Some(rest) = specifier
         .strip_prefix("@/")
         .or(specifier.strip_prefix("~/"))
     {
         // 흔한 관례: `@/` 와 `~/` 는 `src/` 를 가리킨다.
-        format!("src/{rest}")
-    } else if specifier.starts_with("src/") {
-        specifier.to_string()
-    } else {
-        return None;
-    };
-    MODULE_SUFFIXES
+        return vec![format!("src/{rest}")];
+    }
+    // tsconfig 의 `baseUrl`(`.` 또는 `src`)과 `@components/…` 식 `paths` 관례.
+    let bare = specifier.strip_prefix('@').unwrap_or(specifier);
+    vec![
+        specifier.to_string(),
+        format!("src/{specifier}"),
+        bare.to_string(),
+        format!("src/{bare}"),
+    ]
+}
+
+/// 지정자를 레포 안 파일로 푼다.
+fn resolve_specifier(files: &BTreeSet<&str>, current: &str, specifier: &str) -> Option<String> {
+    specifier_bases(current, specifier)
         .iter()
-        .map(|suffix| format!("{base}{suffix}"))
+        .flat_map(|base| {
+            let stripped = EMITTED_EXTENSIONS
+                .iter()
+                .find_map(|extension| base.strip_suffix(extension));
+            [Some(base.as_str()), stripped].into_iter().flatten()
+        })
+        .flat_map(|base| {
+            MODULE_SUFFIXES
+                .iter()
+                .map(move |suffix| format!("{base}{suffix}"))
+        })
         .find(|candidate| files.contains(candidate.as_str()))
 }
 
-/// import 를 기록하고 푼 파일을 돌려준다. 별칭인데 못 풀면 `Problem` 을 남긴다.
+/// 풀리지 않은 지정자가 외부 패키지가 아니라 레포 안을 가리키는 것으로 보이는가.
+fn looks_local(files: &BTreeSet<&str>, specifier: &str) -> bool {
+    let path = specifier.split('?').next().unwrap_or(specifier);
+    let extension = path
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.'));
+    if extension.is_some_and(|(_, ext)| ASSET_EXTENSIONS.contains(&ext)) {
+        return false;
+    }
+    if ALIAS_PREFIXES.iter().any(|prefix| path.starts_with(prefix)) {
+        return true;
+    }
+    let first = path.trim_start_matches('@').split('/').next().unwrap_or("");
+    let (at_root, under_src) = (format!("{first}/"), format!("src/{first}/"));
+    files
+        .iter()
+        .any(|file| file.starts_with(&at_root) || file.starts_with(&under_src))
+}
+
+/// import 를 기록하고 푼 파일을 돌려준다. 레포 안을 가리키는데 못 풀면 `Problem` 을 남긴다.
 fn record_import(
     node: Node,
     specifier: &str,
@@ -229,7 +291,7 @@ fn record_import(
     let resolved = resolve_specifier(context.files, &out.path, specifier);
     match &resolved {
         Some(file) => add_import(out, file),
-        None if ALIAS_PREFIXES.iter().any(|p| specifier.starts_with(p)) => {
+        None if looks_local(context.files, specifier) => {
             out.problems.push(Problem {
                 kind: ProblemKind::UnresolvedImport,
                 file: out.path.clone(),
@@ -296,13 +358,25 @@ fn export_statement(node: Node, context: &Context, out: &mut TsFile) {
         .child_by_field_name("source")
         .and_then(|s| literal(s, context.source))
     {
-        record_import(node, &specifier, context, out);
+        // `export { default as api } from './client'`: 이 파일의 `api` 는 저쪽의 것이다.
+        if let Some(file) = record_import(node, &specifier, context, out) {
+            for clause in children(node)
+                .into_iter()
+                .filter(|c| c.kind() == "export_clause")
+            {
+                named_imports(clause, &file, context, out);
+            }
+        }
     }
     let is_default = children(node).iter().any(|c| c.kind() == "default");
-    if let Some(value) = node.child_by_field_name("value") {
-        if is_default && value.kind() == "identifier" {
-            out.default_export = Some(text(value, context.source).to_string());
-        }
+    let Some(value) = node.child_by_field_name("value").filter(|_| is_default) else {
+        return;
+    };
+    if value.kind() == "identifier" {
+        out.default_export = Some(text(value, context.source).to_string());
+    } else if let Some(base) = created_client(value, context.source) {
+        out.clients.push((ANONYMOUS_DEFAULT.to_string(), base));
+        out.default_export = Some(ANONYMOUS_DEFAULT.to_string());
     }
 }
 
@@ -320,20 +394,10 @@ fn declarator(node: Node, context: &Context, out: &mut TsFile) {
         return;
     }
     let local = text(name, context.source).to_string();
-    match member_call(value, context.source) {
-        Some(("axios", "create")) => {
-            let base = call_arguments(value)
-                .first()
-                .filter(|options| options.kind() == "object")
-                .and_then(|options| object_value(*options, "baseURL", context.source))
-                .and_then(|base| literal(base, context.source))
-                .unwrap_or_default();
-            out.clients.push((local, base));
-        }
-        Some((client, "getUri")) => {
-            out.uri_vars.insert(local, client.to_string());
-        }
-        _ => {}
+    if let Some(base) = created_client(value, context.source) {
+        out.clients.push((local, base));
+    } else if let Some((client, "getUri")) = member_call(value, context.source) {
+        out.uri_vars.insert(local, client.to_string());
     }
 }
 

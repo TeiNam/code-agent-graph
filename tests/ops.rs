@@ -106,3 +106,37 @@ fn add_group_and_named_app_lookup() {
         .unwrap()
         .contains("짝지은 호출 5/6"));
 }
+
+#[test]
+fn a_repo_cannot_join_two_apps() {
+    let dir = common::fixture();
+    let (home, root) = (dir.path().join("home"), common::app_root(&dir));
+    ops::add(&home, &root).unwrap();
+    let error = ops::add_group(&home, "other", &[root.join("be")])
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("이미"), "{error}");
+    // 같은 앱을 다시 등록하는 것은 된다.
+    ops::add(&home, &root).unwrap();
+}
+
+#[test]
+fn notes_attach_to_an_app_without_source() {
+    let dir = common::tree(&[("plain/README.md", "# plain\n")]);
+    let (home, repo) = (dir.path().join("home"), dir.path().join("plain"));
+    ops::add_group(&home, "docs", std::slice::from_ref(&repo)).unwrap();
+    let on = |target: &str| {
+        ops::note(
+            &home,
+            &repo,
+            Some("docs"),
+            &[target.to_string()],
+            "배포 전 확인",
+            "rule",
+        )
+    };
+    on("app").unwrap();
+    on("repo:plain").unwrap();
+    let out = ops::impact(&home, &repo, Some("docs"), "app").unwrap();
+    assert!(out.contains("배포 전 확인"), "{out}");
+}

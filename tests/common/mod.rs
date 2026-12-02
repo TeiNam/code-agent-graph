@@ -83,3 +83,14 @@ pub fn mcp_session(home: &Path, cwd: &Path, lines: &[&str]) -> Vec<serde_json::V
     child.wait().unwrap();
     replies
 }
+
+/// (경로, 내용) 목록으로 임시 레포를 만든다.
+pub fn tree(files: &[(&str, &str)]) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, content) in files {
+        let target = dir.path().join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, content).unwrap();
+    }
+    dir
+}

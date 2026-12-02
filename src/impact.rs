@@ -105,7 +105,9 @@ pub fn parse_target(store: &mut Store, app: &AppRef, cwd: &Path, raw: &str) -> R
             },
         },
     };
-    if target_uids(store, app, &target)?.is_empty() {
+    // 앱·레포는 소스 파일이 없어도 대상이다(기록을 붙일 수 있어야 한다).
+    let is_container = matches!(target, Target::App | Target::Repo(_));
+    if !is_container && target_uids(store, app, &target)?.is_empty() {
         bail!("대상 '{raw}' 을(를) 찾지 못했습니다. search 로 이름을 확인하세요.");
     }
     Ok(target)
@@ -227,6 +229,9 @@ struct Step {
     rel: String,
     low: bool,
     edge_column_unknown: bool,
+    /// 관계가 생긴 곳(의존하는 쪽 파일의 줄과 함수). 없으면 0 과 빈 문자열.
+    edge_line: u32,
+    edge_function: String,
     uid: String,
     akey: String,
     hit: Hit,
@@ -241,6 +246,8 @@ fn step_from_row(row: &[Value], repo_names: &BTreeMap<String, String>) -> Step {
         rel: text(&row[2]),
         low: text(&row[3]) == "low",
         edge_column_unknown: flag(&row[4]),
+        edge_line: int(&row[12]) as u32,
+        edge_function: text(&row[13]),
         uid: text(&row[5]),
         akey: text(&row[10]),
         hit: Hit {
@@ -258,7 +265,7 @@ fn step_from_row(row: &[Value], repo_names: &BTreeMap<String, String>) -> Step {
 }
 
 const STEP_RETURN: &str = "RETURN a.uid, a.name, type(r), r.confidence, r.column_unknown, \
-     b.uid, b.kind, b.repo, b.name, b.line, b.akey, b.file";
+     b.uid, b.kind, b.repo, b.name, b.line, b.akey, b.file, r.line, r.function";
 
 fn expand(
     store: &mut Store,
@@ -348,8 +355,21 @@ fn walk(
             reached.insert(step.uid.clone(), (low, unknown));
             frontier.push(step.uid);
             result.akeys.push(step.akey);
+            // 의존하는 파일은 그 사용처의 줄과 함수를 보여 준다.
+            let is_use_site = direction == Direction::Dependents && step.hit.label == "File";
+            let place = match step.edge_function.as_str() {
+                "" => String::new(),
+                function if is_use_site => format!(" ({function})"),
+                _ => String::new(),
+            };
+            let line = if is_use_site && step.edge_line > 0 {
+                Some(step.edge_line)
+            } else {
+                step.hit.line
+            };
             result.hits.push(Hit {
                 distance,
+                line,
                 confidence: if low {
                     Confidence::Low
                 } else {
@@ -357,7 +377,7 @@ fn walk(
                 },
                 column_unknown: unknown,
                 via: match direction {
-                    Direction::Dependents => format!("{} → {}", step.rel, step.from_name),
+                    Direction::Dependents => format!("{} → {}{place}", step.rel, step.from_name),
                     Direction::Dependencies => format!("{} ← {}", step.rel, step.from_name),
                 },
                 ..step.hit
@@ -454,7 +474,8 @@ pub fn impact(
 
 fn hit_line(hit: &Hit) -> String {
     let place = match (hit.label.as_str(), hit.line) {
-        ("File", _) | ("ApiCall", _) => hit.name.clone(),
+        ("File", Some(line)) => format!("{}:{line}", hit.name),
+        ("File", None) | ("ApiCall", _) => hit.name.clone(),
         (_, Some(line)) => format!("{}  {}:{line}", hit.name, hit.file),
         (_, None) => format!("{}  {}", hit.name, hit.file),
     };

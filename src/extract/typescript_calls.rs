@@ -77,28 +77,46 @@ fn resolve_call(files: &HashMap<&str, &TsFile>, file: &TsFile, raw: &RawCall) ->
     };
     match (&raw.callee, &raw.argument) {
         (Callee::Client(object), argument) => {
-            let prefix = client_prefix(files, &file.path, object, 0)?;
-            Some(match argument {
+            let full = |path: String| Resolved {
+                path: Some(path),
+                suffix_only: false,
+            };
+            match (client_prefix(files, &file.path, object, 0), argument) {
+                // 클라이언트인지 알 수 없어도 경로처럼 생긴 인자면 놓친 호출일 수 있다.
+                (None, Argument::Literal(path)) if looks_like_path(path) => Some(unresolved),
+                (None, _) => None,
+                (Some(_), Argument::Other) => Some(unresolved),
+                // baseURL 을 모르면 경로의 끝부분만 안다.
+                (Some(None), Argument::Literal(path)) => Some(Resolved {
+                    path: Some(path.clone()),
+                    suffix_only: true,
+                }),
                 // baseURL 없는 호출(`axios.post(`${host}/api/…`)`)은 인자가 호스트까지 담는다.
-                Argument::Literal(url) if prefix.is_empty() => Resolved {
-                    path: Some(base_path(url)),
-                    suffix_only: false,
-                },
-                Argument::Literal(path) => Resolved {
-                    path: Some(format!("{prefix}{path}")),
-                    suffix_only: false,
-                },
-                Argument::Other => unresolved,
-            })
+                (Some(Some(prefix)), Argument::Literal(url)) if prefix.is_empty() => {
+                    (!is_external(url)).then(|| full(base_path(url)))
+                }
+                (Some(Some(prefix)), Argument::Literal(path)) => {
+                    Some(full(format!("{prefix}{path}")))
+                }
+            }
         }
         (Callee::Fetch, Argument::Other) => Some(unresolved),
         (Callee::Fetch, Argument::Literal(url)) => fetch_url(files, file, url),
     }
 }
 
+fn looks_like_path(argument: &str) -> bool {
+    argument.starts_with('/') || argument.starts_with("${")
+}
+
+/// 리터럴 호스트로 가는 호출. 자기 백엔드가 아니라고 본다.
+fn is_external(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
 fn fetch_url(files: &HashMap<&str, &TsFile>, file: &TsFile, url: &str) -> Option<Resolved> {
-    if url.starts_with("http://") || url.starts_with("https://") {
-        return None; // 외부 호출
+    if is_external(url) {
+        return None;
     }
     if url.starts_with('/') {
         return Some(Resolved {
@@ -115,7 +133,8 @@ fn fetch_url(files: &HashMap<&str, &TsFile>, file: &TsFile, url: &str) -> Option
     let prefix = file
         .uri_vars
         .get(variable)
-        .and_then(|client| client_prefix(files, &file.path, client, 0));
+        .and_then(|client| client_prefix(files, &file.path, client, 0))
+        .flatten();
     Some(match prefix {
         Some(prefix) => Resolved {
             path: Some(format!("{prefix}{rest}")),
@@ -163,22 +182,22 @@ fn base_path(base: &str) -> String {
     without_host.trim_end_matches('/').to_string()
 }
 
-/// 식별자가 axios 클라이언트면 그 경로 접두.
+/// 식별자가 axios 클라이언트면 그 경로 접두. baseURL 이 리터럴이 아니면 안쪽이 `None`.
 fn client_prefix(
     files: &HashMap<&str, &TsFile>,
     file: &str,
     name: &str,
     depth: usize,
-) -> Option<String> {
+) -> Option<Option<String>> {
     if name == "axios" {
-        return Some(String::new());
+        return Some(Some(String::new()));
     }
     if depth > MAX_RESOLVE_DEPTH {
         return None;
     }
     let current = files.get(file)?;
     if let Some((_, base)) = current.clients.iter().find(|(local, _)| local == name) {
-        return Some(base_path(base));
+        return Some(base.as_deref().map(base_path));
     }
     let (source, imported) = current.bindings.get(name)?;
     let original = match imported {
