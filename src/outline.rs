@@ -153,7 +153,7 @@ fn symbol_lines(symbol: &Symbol, links: Option<&Links>) -> Vec<String> {
     };
     let width = SIGNATURE_WIDTH - indent;
     let head = format!(
-        "{:indent$}{:<width$}{range}  {}",
+        "{:indent$}{:<width$}  {range}  {}",
         "", symbol.signature, symbol.doc
     );
     let pad = " ".repeat(indent + DETAIL_INDENT);

@@ -72,3 +72,17 @@ fn long_outlines_are_cut_with_a_count() {
     assert_eq!(out.lines().count(), outline::MAX_OUTLINE_LINES + 1, "{out}");
     assert!(out.trim_end().ends_with("… 외 101개"), "{out}");
 }
+
+#[test]
+fn long_signatures_keep_a_gap_before_the_range() {
+    let dir = common::fixture();
+    let long = "def register_user(self, email: str, username: str, password: str) -> Dict";
+    std::fs::write(
+        common::app_root(&dir).join("be/wide.py"),
+        format!("class A:\n    {long}:\n        return {{}}\n"),
+    )
+    .unwrap();
+    let (mut s, app, _) = common::indexed(&dir);
+    let out = outline::outline(&mut s, &app, &common::app_root(&dir), "be/wide.py").unwrap();
+    assert!(out.contains(&format!("    {long}  :2-3")), "{out}");
+}
