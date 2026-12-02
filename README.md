@@ -12,7 +12,7 @@ Rust 1.99 이상이 필요하다. 바이너리 `real-graph` 를 먼저 설치한
 
 ```bash
 cargo install --path .                                   # 받아 둔 폴더에서
-cargo install --git https://github.com/TeiNam/real-graph # GitHub 에서 바로
+cargo install --git https://github.com/TeiNam/code-agent-graph # GitHub 에서 바로
 ```
 
 ### Claude Code 플러그인으로 등록
@@ -20,13 +20,13 @@ cargo install --git https://github.com/TeiNam/real-graph # GitHub 에서 바로
 이 레포는 플러그인이면서 마켓플레이스다(`.claude-plugin/marketplace.json`). Claude Code 안에서:
 
 ```
-/plugin install real-graph --marketplace TeiNam/real-graph
+/plugin install real-graph --marketplace TeiNam/code-agent-graph
 ```
 
 위 한 줄은 Claude Code 2.1.275 이상에서 된다. 그 전 버전이거나 받아 둔 폴더에서 등록하려면 두 단계로 한다.
 
 ```
-/plugin marketplace add TeiNam/real-graph      # 또는 /plugin marketplace add /path/to/real-graph
+/plugin marketplace add TeiNam/code-agent-graph      # 또는 /plugin marketplace add /path/to/code-agent-graph
 /plugin install real-graph@real-graph
 ```
 
@@ -110,7 +110,7 @@ real-graph outline be/services/auth_service.py  # 파일을 열지 않고 구조
 이 레포가 플러그인이다. `real-graph` 가 `PATH` 에 있어야 한다.
 
 ```bash
-claude --plugin-dir /path/to/real-graph
+claude --plugin-dir /path/to/code-agent-graph
 ```
 
 MCP 도구 `impact`, `outline`, `note`, `forget`, `search` 와, 언제 그것을 부를지 알려 주는 스킬이 들어 있다.
