@@ -1,0 +1,3 @@
+# <폴더> <원격 URL>
+fe https://example.invalid/demo/demo-fe.git
+be https://example.invalid/demo/demo-be.git

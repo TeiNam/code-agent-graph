@@ -15,7 +15,9 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
+ignore = "0.4.35"
 relate = { git = "https://github.com/relatedb/relate", rev = "59845e33b02b706e932dceb911abfaf698150b1a", version = "1.5.1" }
+sqlparser = "0.64.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"

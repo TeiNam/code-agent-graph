@@ -1,0 +1,12 @@
+CREATE TABLE user (
+  user_id BIGINT PRIMARY KEY,
+  email VARCHAR(255) NOT NULL,
+  nickname VARCHAR(50)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE word (
+  word_id BIGINT PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  text VARCHAR(100) NOT NULL,
+  created_at DATETIME
+) ENGINE=InnoDB;
