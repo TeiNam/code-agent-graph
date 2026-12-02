@@ -353,9 +353,25 @@ fn bind_inline_paths(context: &Context, refs: &[RawRef], out: &mut RustFile) {
         if out.bindings.contains_key(owner) {
             continue;
         }
-        let target = context
-            .paths
-            .resolve(&context.here, &context.here.module, &path_parts(owner));
+        let parts = path_parts(owner);
+        let bound = parts
+            .split_first()
+            .and_then(|(first, rest)| Some((out.bindings.get(first)?, rest)));
+        let target = match bound {
+            // `use crate::a;` 뒤의 `a::deep::f()`: 묶인 모듈에서 이어서 푼다.
+            Some((Binding::Module { file }, rest)) => {
+                let there = locate(file);
+                let onward = [&["self".to_string()], rest].concat();
+                context.paths.resolve(&there, &there.module, &onward)
+            }
+            // `Type::Variant::…` 는 그 타입의 것이다.
+            Some((Binding::Symbol { file, name }, _)) => {
+                Some(Target::Item(file.clone(), name.clone()))
+            }
+            _ => context
+                .paths
+                .resolve(&context.here, &context.here.module, &parts),
+        };
         if let Some(target) = target {
             bind(out, owner.to_string(), target);
         }

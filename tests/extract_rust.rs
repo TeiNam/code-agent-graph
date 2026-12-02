@@ -341,3 +341,32 @@ fn multi_line_parameters_read_as_one_line() {
         "pub fn load(root: &Path, file: &str) -> u8"
     );
 }
+
+#[test]
+fn paths_through_an_imported_module_or_type_resolve() {
+    let f = mini(&[
+        ("src/lib.rs", "pub mod a;\npub mod b;\n"),
+        (
+            "src/a/mod.rs",
+            "pub mod deep;\npub struct T;\nimpl T { pub fn new() -> T { T } }\npub enum Kind { One }\n",
+        ),
+        (
+            "src/a/deep.rs",
+            "pub fn d() {}\npub struct U;\nimpl U { pub fn make() -> U { U } }\n",
+        ),
+        (
+            "src/b.rs",
+            "use crate::a;\nuse crate::a::Kind;\n\n\
+             pub fn one() { a::deep::d(); a::T::new(); a::deep::U::make(); Kind::One; }\n",
+        ),
+    ]);
+    assert_eq!(
+        link_lines(&f, "USES", "src/b.rs::one"),
+        [
+            "src/a/deep.rs::U.make",
+            "src/a/deep.rs::d",
+            "src/a/mod.rs::Kind",
+            "src/a/mod.rs::T.new",
+        ]
+    );
+}
