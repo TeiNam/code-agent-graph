@@ -14,7 +14,15 @@ use std::path::Path;
 
 /// 한 구역에 보여 주는 최대 줄 수.
 pub const MAX_HITS_SHOWN: usize = 200;
-const HTTP_METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+/// 엔드포인트 대상으로 읽는 메서드. `TAURI <명령>` 은 Tauri 명령이다.
+const HTTP_METHODS: [&str; 6] = [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    crate::model::TAURI_METHOD,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {

@@ -494,3 +494,32 @@ fn self_path_inside_an_inline_module_is_that_module() {
         ["src/lib.rs::inner.helper"]
     );
 }
+
+#[test]
+fn tauri_commands_are_endpoints() {
+    let f = mini(&[(
+        "src/commands.rs",
+        "#[tauri::command]\npub async fn settings_get(db: State<'_, Db>) -> u8 {\n    1\n}\n\n\
+         /// 문서 주석이 사이에 있어도 된다.\n#[tauri::command(rename_all = \"snake_case\")]\n#[allow(dead_code)]\npub fn secret_set() {}\n\n\
+         #[derive(Debug)]\npub struct S;\n\npub fn plain() {}\n",
+    )]);
+    let got: Vec<_> = f
+        .endpoints
+        .iter()
+        .map(|e| {
+            (
+                e.method.as_str(),
+                e.path.as_str(),
+                e.handler.as_str(),
+                e.line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("TAURI", "settings_get", "settings_get", 2),
+            ("TAURI", "secret_set", "secret_set", 9),
+        ]
+    );
+}

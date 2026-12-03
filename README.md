@@ -197,6 +197,7 @@ Installing the tools is not enough: in our measurements an agent that only had t
 | Symbol (function, method, class, component) | `be/services/auth_service.py::AuthService.get_me` |
 | Symbol inside an inline Rust module | `src/lib.rs::tests.it_works` |
 | Endpoint | `"GET /api/v2/auth/me"` |
+| Tauri command | `"TAURI settings_get"` |
 | Table, column | `user`, `user.nickname` |
 | Repository, app | `repo:be`, `app` |
 
@@ -230,6 +231,7 @@ A symbol target gives a narrower answer than its file.
 | TypeScript, JavaScript, React (`*.ts`, `*.tsx`, `*.js`, `*.jsx`, `*.mjs`, `*.cjs`) | Functions, classes, methods, interfaces, types, enums, exported constants, components, hooks; JSX and type annotations count as uses |
 | Node.js CommonJS | `require('./a')` as a module, destructured, or `.name`; `module.exports = { … }`, `module.exports = X`, `exports.f = …`, `module.exports = require(…)` |
 | axios, fetch | API calls with `baseURL`, paired with backend endpoints. An object of HTTP methods over a fetch wrapper in the same file (`const api = { get: (path) => request(path) }`) counts as a client |
+| Tauri | `#[tauri::command]` functions in Rust paired with `invoke("name")` calls in the frontend, so a command reaches the screens that call it |
 | Rust (`*.rs`) | Functions, structs, enums, traits, `impl` methods, type aliases, `const` and `static`; `use` and `mod` paths, sibling crates in the same repository, `impl Trait for` as inheritance, calls inside macro arguments |
 | MySQL (`*.sql`, SQL strings in Python and Rust) | Tables and columns, and which symbol reads or writes them; helper calls such as `db.select("table", …)` |
 
@@ -252,7 +254,7 @@ Everything else is kept, never guessed: an unknown receiver becomes a name-only 
 - **No type inference.** A local variable that shadows a module-level name can produce a wrong link. Receiver types are collected by name inside the enclosing function or class.
 - **Common method names get long.** `repo.save()` with an unknown `repo` appears under every method named `save` as a name-only match.
 - **Run-time SQL is known only to the table.** f-strings and concatenated SQL link with low confidence and no columns. Tables without a `CREATE TABLE` in a schema file are reported in `status`.
-- **Rust.** No endpoints (axum, actix) or HTTP calls (reqwest). `#[path]` modules and `macro_rules!` bodies are not read. Methods of an `impl` written in a different file from its type are not attached to the type. An inherent method and a trait method with the same name on one type share one symbol. Dependency renames in `Cargo.toml` are not followed.
+- **Rust.** No HTTP endpoints (axum, actix) or HTTP calls (reqwest); Tauri commands are the exception. `#[path]` modules and `macro_rules!` bodies are not read. Methods of an `impl` written in a different file from its type are not attached to the type. An inherent method and a trait method with the same name on one type share one symbol. Dependency renames in `Cargo.toml` are not followed.
 - **Node.js.** No Express routes. Functions defined inline in `module.exports = { f() {…} }` are not symbols. `module.exports` inside a condition or function is ignored. A `require` bound to the same local name in two functions of one file is treated as one binding. `package.json` `main` is not read. `*.min.js` is skipped.
 - **One repository belongs to one app.** Registering a folder that already belongs to another app is an error.
 - **One writer at a time.** A query that arrives while another process is writing answers with a stale warning.

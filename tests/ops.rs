@@ -196,3 +196,40 @@ fn source_returns_only_the_symbol_body_with_line_numbers() {
         .to_string();
     assert!(error.contains("파일::심볼"), "{error}");
 }
+
+#[test]
+fn a_tauri_command_reaches_the_screen_that_invokes_it() {
+    let dir = common::tree(&[
+        ("repos.txt", "desk https://example.invalid/demo/desk.git\n"),
+        (
+            "desk/src-tauri/src/commands.rs",
+            "#[tauri::command]\npub fn settings_get() -> u8 {\n    1\n}\n",
+        ),
+        (
+            "desk/src/lib/api.ts",
+            "import { invoke } from \"@tauri-apps/api/core\";\n\
+             export const settingsGet = () => invoke<number>(\"settings_get\");\n",
+        ),
+        (
+            "desk/src/Screen.tsx",
+            "import { settingsGet } from './lib/api';\n\
+             export function Screen() {\n    settingsGet();\n    return null;\n}\n",
+        ),
+    ]);
+    let (home, root) = (dir.path().join("home"), dir.path().canonicalize().unwrap());
+    ops::add(&home, &root).unwrap();
+    let out = ops::impact(
+        &home,
+        &root,
+        None,
+        "desk/src-tauri/src/commands.rs::settings_get",
+    )
+    .unwrap();
+    assert!(
+        out.contains("src/lib/api.ts") && out.contains("src/Screen.tsx"),
+        "{out}"
+    );
+    // 명령 이름으로도 물을 수 있다.
+    let by_name = ops::impact(&home, &root, None, "TAURI settings_get").unwrap();
+    assert!(by_name.contains("src/Screen.tsx"), "{by_name}");
+}

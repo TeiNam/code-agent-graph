@@ -503,3 +503,28 @@ fn other_fetch_inside_a_wrapper_is_still_a_call() {
         .collect();
     assert_eq!(paths, ["/health"]);
 }
+
+#[test]
+fn tauri_invoke_is_a_call_to_the_command() {
+    let dir = common::tree(&[(
+        "src/lib/api.ts",
+        "import { invoke } from \"@tauri-apps/api/core\";\n\
+         export const settingsGet = () => invoke<Settings>(\"settings_get\");\n\
+         export const secretSet = (account: string, value: string) =>\n\
+         invoke<void>(\"secret_set\", { account, value });\n\
+         export const dynamic = (name: string) => invoke(name);\n",
+    )]);
+    let f = typescript::extract(dir.path(), &walk(dir.path()).unwrap());
+    let got: Vec<_> = f
+        .api_calls
+        .iter()
+        .map(|c| (c.method.as_str(), c.path.as_deref(), c.function.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("TAURI", Some("settings_get"), "settingsGet"),
+            ("TAURI", Some("secret_set"), "secretSet"),
+        ]
+    );
+}
