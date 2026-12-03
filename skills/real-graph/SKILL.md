@@ -26,6 +26,7 @@ FE 호출, BE 엔드포인트, 테이블·컬럼, 그리고 함수·클래스·�
 - 대상 예: `be/services/auth_service.py`, `GET /api/v2/auth/me`, `user`, `user.nickname`
 - 함수·메서드·클래스·컴포넌트는 `파일::심볼` 로 가리킨다: `be/services/auth_service.py::AuthService.get_me`. 파일 전체보다 좁게 나온다.
 - 이름이 확실하지 않으면 `search` 로 찾고, 결과의 target 을 그대로 넘긴다.
+- `impact` 의 "텍스트 확인" 이 대상 이름을 이미 텍스트로 찾아 목록 밖의 줄까지 보여 준다. 같은 이름을 다시 Grep 하지 않는다.
 - "직접 의존" 에 나온 위치를 같은 작업 안에서 함께 확인하고 고친다. 다른 레포에 있으면 그 레포에서도 브랜치와 PR 을 따로 만든다.
 - "기록" 에 나온 규칙과 함정을 따른다.
 

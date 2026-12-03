@@ -9,6 +9,10 @@ use std::path::Path;
 
 /// 한 번에 보여 주는 최대 줄 수.
 pub const MAX_OUTLINE_LINES: usize = 200;
+/// 구조가 이 줄 수를 넘으면 관계 줄(uses·used by·수신자 미상 호출)을 뺀다. 큰 파일에서는 그것이 절반을 넘는다.
+pub const DETAILED_OUTLINE_LINES: usize = 80;
+const LINKS_DROPPED: &str =
+    "(큰 파일이라 uses·used by 는 뺐다. 심볼 하나의 관계는 impact 에 `파일::심볼` 로 묻는다)";
 const MAX_USES_SHOWN: usize = 5;
 const MAX_USERS_SHOWN: usize = 3;
 /// 폴더 보기의 줄 수 한도. 파일들이 이 안에서 시그니처 몫을 나눠 갖는다.
@@ -152,7 +156,12 @@ fn local_names(names: &[String], file: &str) -> Vec<String> {
         .collect()
 }
 
-fn symbol_lines(symbol: &Symbol, links: Option<&Links>, file: &str) -> Vec<String> {
+fn symbol_lines(
+    symbol: &Symbol,
+    links: Option<&Links>,
+    file: &str,
+    with_links: bool,
+) -> Vec<String> {
     let indent = if symbol.parent.is_empty() {
         TOP_INDENT
     } else {
@@ -177,17 +186,17 @@ fn symbol_lines(symbol: &Symbol, links: Option<&Links>, file: &str) -> Vec<Strin
     if !links.writes.is_empty() {
         details.push(format!("writes  {}", tables_line(&links.writes)));
     }
-    if !links.uses.is_empty() {
+    if with_links && !links.uses.is_empty() {
         let uses = local_names(&links.uses, file);
         details.push(format!("uses    {}", some_of(&uses, MAX_USES_SHOWN)));
     }
-    if !symbol.unresolved.is_empty() {
+    if with_links && !symbol.unresolved.is_empty() {
         details.push(format!(
             "수신자 미상 호출  {}",
             symbol.unresolved.join(", ")
         ));
     }
-    if !links.users.is_empty() {
+    if with_links && !links.users.is_empty() {
         let mut users = local_names(&links.users, file);
         users.sort();
         users.dedup();
@@ -206,14 +215,21 @@ fn symbol_lines(symbol: &Symbol, links: Option<&Links>, file: &str) -> Vec<Strin
 fn file_outline(store: &mut Store, repo: &str, title: &str, file: &str) -> Result<Vec<String>> {
     let symbols = symbols_of(store, repo, file)?;
     let links = links_of(store, repo, file)?;
-    let body = symbols
-        .iter()
-        .flat_map(|symbol| symbol_lines(symbol, links.get(&symbol.uid), file));
-    let lines: Vec<String> = [title.to_string()].into_iter().chain(body).collect();
+    let body = |with_links: bool| -> Vec<String> {
+        symbols
+            .iter()
+            .flat_map(|symbol| symbol_lines(symbol, links.get(&symbol.uid), file, with_links))
+            .collect()
+    };
+    let title = vec![title.to_string()];
     if symbols.is_empty() {
-        return Ok([lines, vec!["  (심볼 없음)".to_string()]].concat());
+        return Ok([title, vec!["  (심볼 없음)".to_string()]].concat());
     }
-    Ok(lines)
+    let detailed = body(true);
+    if detailed.len() <= DETAILED_OUTLINE_LINES {
+        return Ok([title, detailed].concat());
+    }
+    Ok([title, vec![LINKS_DROPPED.to_string()], body(false)].concat())
 }
 
 /// 폴더 아래 파일마다 한 줄: `경로  — 최상위 심볼 이름들`. 파일이 없으면 빈 목록.
