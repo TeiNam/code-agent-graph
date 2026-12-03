@@ -228,3 +228,33 @@ fn prompt_without_a_file_gets_the_notes_that_match_its_words() {
         );
     }
 }
+
+#[test]
+fn injected_notes_carry_the_current_line_range_of_their_symbols() {
+    let dir = common::fixture();
+    let (home, root, _) = indexed_with_a_big_file(&dir);
+    let target = ["be/services/auth_service.py::AuthService.get_me".to_string()];
+    ops::note(
+        &home,
+        &root,
+        None,
+        &target,
+        "세션 사용자 조회: 닉네임 컬럼을 읽어 돌려준다. 캐시는 쓰지 않는다.",
+        "summary",
+    )
+    .unwrap();
+    let asked = prompt_payload(&root, "세션 사용자의 닉네임을 어디서 조회하는지 알려줘");
+    let reply = hook::respond(&home, "prompt", &asked);
+    let range = regex_lite(&reply, "AuthService.get_me :");
+    assert!(range, "{reply}");
+}
+
+/// `needle` 바로 뒤에 숫자가 오나.
+fn regex_lite(text: &str, needle: &str) -> bool {
+    text.match_indices(needle).any(|(at, _)| {
+        text[at + needle.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit())
+    })
+}

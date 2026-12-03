@@ -147,7 +147,7 @@ pub fn session_start(home: &Path, cwd: &Path) -> Option<String> {
          줄 범위를 지정한 Read 나 Grep 으로 확인한다.\n\
          outline·impact 에 \"기록\" 이 나오면 그것이 이전 작업에서 알아낸 내용이다. 같은 코드를 다시 읽기 전에 그것부터 본다.\n\
          코드를 읽어 알아낸 것(파일·함수의 역할, 흐름, 함정, 리뷰 지적)은 답하기 전에 note 로 그 대상에 남긴다 \
-         (kind: summary·pitfall·rule·review, 대상은 `파일` 또는 `파일::심볼`). 다음 작업이 같은 코드를 다시 읽지 않게 한다."
+         (kind: summary·pitfall·rule·review, 대상은 `파일` 또는 `파일::심볼`). 다음 작업이 같은 코드를 다시 읽지 않게, 근거를 `파일:줄` 로 본문에 적고 파일보다 심볼에 붙인다."
     ))
 }
 
@@ -212,7 +212,8 @@ pub fn prompt_context(home: &Path, cwd: &Path, prompt: &str) -> Option<String> {
     }
     let head = "real-graph 가 이 요청에 나온 대상을 미리 조회했다. 아래에 답이 있으면 같은 것을 \
                 도구로 다시 찾지 않는다(outline·impact·Grep·Read). 여기에 없는 것만 더 조회한다. \
-                \"기록\" 은 이전 작업이 코드를 읽고 남긴 것이다. 기록에 답이 있으면 그 코드를 다시 읽지 않는다.";
+                \"기록\" 은 이전 작업이 코드를 읽고 남긴 것이다. 기록에 답이 있으면 그 코드를 다시 읽지 않는다. \
+                꼭 확인해야 하면 기록에 적힌 줄 범위만 Read 의 offset/limit 로 읽는다.";
     Some(capped_at(
         format!("{head}\n\n{}", found.join("\n")),
         PROMPT_REPLY_CHARS,
