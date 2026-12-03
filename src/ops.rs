@@ -234,7 +234,10 @@ pub fn notes_matching(
 ) -> Result<Option<String>> {
     let mut fresh = fresh(home, cwd, None)?;
     let noted = note_search::matching(&mut fresh.store, &fresh.app, prompt, min_words, limit)?;
-    Ok((!noted.is_empty()).then(|| notes_section(&noted)))
+    if noted.is_empty() {
+        return Ok(None);
+    }
+    note_search::render(&mut fresh.store, &fresh.app, &noted).map(Some)
 }
 
 pub fn status(home: &Path, cwd: &Path, app: Option<&str>) -> Result<String> {

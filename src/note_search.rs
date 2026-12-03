@@ -2,8 +2,9 @@
 
 use crate::notes::{views, NoteView};
 use crate::registry::{app_akey, AppRef};
-use crate::store::{text, Store};
+use crate::store::{int, list, params, s, text, Store};
 use anyhow::Result;
+use std::collections::HashMap;
 
 /// 이보다 짧은 낱말은 찾지 않는다.
 const WORD_MIN_CHARS: usize = 2;
@@ -96,4 +97,43 @@ pub(crate) fn matching(
         .take(limit)
         .map(|(_, note)| note.clone())
         .collect())
+}
+
+/// 기록들을, 심볼 대상마다 지금 그래프의 줄 범위를 붙여 보여 준다(확인할 때 그 범위만 읽게 한다).
+pub(crate) fn render(store: &mut Store, app: &AppRef, notes: &[NoteView]) -> Result<String> {
+    let names: Vec<String> = notes
+        .iter()
+        .flat_map(|note| note.targets.iter())
+        .filter(|target| target.contains("::"))
+        .cloned()
+        .collect();
+    let rows = store.run(
+        "MATCH (n:Extracted {app: $app}) WHERE n.kind = 'Symbol' AND n.name IN $names \
+         RETURN n.name, n.line, n.end_line",
+        params([
+            ("app", s(&app.uid)),
+            ("names", list(names.iter().map(|name| s(name)).collect())),
+        ]),
+    )?;
+    let ranges: HashMap<String, String> = rows
+        .iter()
+        .map(|row| {
+            (
+                text(&row[0]),
+                format!(" :{}-{}", int(&row[1]), int(&row[2])),
+            )
+        })
+        .collect();
+    let lines: String = notes
+        .iter()
+        .map(|note| {
+            let targets: Vec<String> = note
+                .targets
+                .iter()
+                .map(|target| format!("{target}{}", ranges.get(target).map_or("", String::as_str)))
+                .collect();
+            format!("  [{}] {} ({})\n", note.kind, note.text, targets.join(", "))
+        })
+        .collect();
+    Ok(format!("기록\n{lines}"))
 }
