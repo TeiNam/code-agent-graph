@@ -233,3 +233,25 @@ fn a_tauri_command_reaches_the_screen_that_invokes_it() {
     let by_name = ops::impact(&home, &root, None, "TAURI settings_get").unwrap();
     assert!(by_name.contains("src/Screen.tsx"), "{by_name}");
 }
+
+#[test]
+fn impact_and_outline_take_several_targets_at_once() {
+    let dir = common::fixture();
+    let (home, root) = (dir.path().join("home"), common::app_root(&dir));
+    ops::add(&home, &root).unwrap();
+    let targets = [
+        GET_ME.to_string(),
+        "be/services/report_service.py::ReportService.build".to_string(),
+    ];
+    let out = ops::impact_many(&home, &root, None, &targets, false).unwrap();
+    assert_eq!(out.matches("대상: ").count(), 2, "{out}");
+    let files = [
+        "be/services/auth_service.py".to_string(),
+        "be/services/report_service.py".to_string(),
+    ];
+    let both = ops::outline_many(&home, &root, None, &files).unwrap();
+    assert!(
+        both.contains("class AuthService") && both.contains("class ReportService"),
+        "{both}"
+    );
+}

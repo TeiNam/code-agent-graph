@@ -79,7 +79,7 @@ codex plugin add real-graph@real-graph
 
 A local clone works too: `codex plugin marketplace add /path/to/code-agent-real-graph`. Check the result with `codex plugin list --marketplace real-graph` and `codex mcp list`.
 
-Both plugins add the `real-graph` skill (when to call which tool) and six MCP tools. The Claude Code plugin also installs two [hooks](#hooks); the Codex plugin does not ship them. If the tools do not appear, check that `real-graph --version` works in the same shell.
+Both plugins add the `real-graph` skill (when to call which tool) and six MCP tools. The Claude Code plugin also installs three [hooks](#hooks); the Codex plugin does not ship them. If the tools do not appear, check that `real-graph --version` works in the same shell.
 
 ### MCP server only
 
@@ -154,16 +154,16 @@ real-graph/src/hook.rs::cwd_of  :65-68
 | `real-graph add <path>` | Registers a git repository, or a folder with `repos.txt`, as an app and indexes it |
 | `real-graph add --app <name> <path>...` | Groups repositories that live in different folders into one app |
 | `real-graph index` | Re-indexes the app. Queries do this on their own when files changed |
-| `real-graph impact <target>` | Direct dependents with the calling line of code, indirect dependents as counts per file, and what the target uses |
+| `real-graph impact <target>...` | Direct dependents with the calling line of code, indirect dependents as counts per file, and what the target uses |
 | `real-graph impact --full <target>` | The same layout without the caps: every name-only match, every file reached indirectly with its count, everything the target uses |
 | `real-graph source <file::symbol>...` | The body of each symbol with line numbers (at most 300 lines each) |
-| `real-graph outline <file\|folder\|repo:name>` | File: each symbol's signature, line range, tables, callers and callees. Folder or repository: the exported signatures of each file, falling back to names when the folder is large |
+| `real-graph outline <file\|folder\|repo:name>...` | File: each symbol's signature, line range, tables, callers and callees. Folder or repository: the exported signatures of each file, falling back to names when the folder is large |
 | `real-graph search <text>` | Finds files, symbols, endpoints, tables and columns by part of a name or path |
 | `real-graph note <text> --on <target> --kind <kind>` | Attaches a note. `--on` can repeat. Kinds: `rule`, `pitfall`, `review`, `summary` |
 | `real-graph forget <id>` | Deletes a note |
 | `real-graph status` | Repository state, symbol count, everything that could not be resolved, notes whose target is gone |
 | `real-graph serve` | Runs as a stdio MCP server |
-| `real-graph hook <session-start\|pre-read>` | Called by the plugin hooks. Reads the hook payload on stdin |
+| `real-graph hook <session-start\|prompt\|pre-read>` | Called by the plugin hooks. Reads the hook payload on stdin |
 
 The app is chosen from the folder you run the command in. Pass `--app <name>` to query another one. The graph lives in `~/.real-graph/`; set `REAL_GRAPH_HOME` to move it.
 
@@ -182,11 +182,12 @@ The bundled skill (`skills/real-graph/SKILL.md`) tells the agent when to call ea
 
 ## Hooks
 
-Installing the tools is not enough: in our measurements an agent that only had the MCP tools never called them. The Claude Code plugin therefore ships two hooks (`hooks/hooks.json`). Both do nothing outside a registered app or when `real-graph` is not on `PATH`.
+Installing the tools is not enough: in our measurements an agent that only had the MCP tools never called them. The Claude Code plugin therefore ships three hooks (`hooks/hooks.json`). They do nothing outside a registered app or when `real-graph` is not on `PATH`.
 
 | Hook | What it does |
 |---|---|
 | `SessionStart` | Tells the agent that the folder is indexed, which tool answers which question, and to leave a note after reading code |
+| `UserPromptSubmit` | When the request names an indexed file, the answer is looked up before the agent starts: the callers of a symbol of that file if the request names one, otherwise the outline of a large file. At most two files and 6,000 characters per request. This removes the turns spent finding and calling the tools |
 | `PreToolUse` on `Read` | When the agent reads 200 lines or more of an indexed file, the first attempt returns the file's outline (with its notes) instead. A ranged read, a small file, or the same read repeated in the same session goes through |
 
 ## Targets

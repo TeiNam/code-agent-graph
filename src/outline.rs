@@ -372,6 +372,28 @@ fn titled(title: String, body: Vec<String>) -> String {
 }
 
 /// `raw` 는 파일, 폴더(레포 이름으로 시작하거나 `cwd` 기준), `repo:<이름>`.
+/// 파일 안에서 짧은 이름이 `short` 인 심볼들의 이름(`Class.method` 꼴). 파일이 아니면 빈 목록.
+pub(crate) fn symbols_named(
+    store: &mut Store,
+    app: &AppRef,
+    cwd: &Path,
+    raw_file: &str,
+    short: &str,
+) -> Result<Vec<String>> {
+    let Some(Target::File { repo, path }) = file_target(store, app, cwd, raw_file)? else {
+        return Ok(Vec::new());
+    };
+    let rows = store.run(
+        "MATCH (n:Symbol {repo: $repo, file: $file}) RETURN n.name ORDER BY n.line",
+        params([("repo", s(&repo_path(app, &repo))), ("file", s(&path))]),
+    )?;
+    Ok(rows
+        .iter()
+        .map(|row| local_name(&text(&row[0])).to_string())
+        .filter(|name| name.rsplit('.').next() == Some(short))
+        .collect())
+}
+
 pub fn outline(store: &mut Store, app: &AppRef, cwd: &Path, raw: &str) -> Result<String> {
     let raw = raw.trim();
     if let Some(name) = raw.strip_prefix("repo:") {

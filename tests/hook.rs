@@ -146,3 +146,54 @@ fn a_device_or_pipe_is_never_read() {
         None
     );
 }
+
+fn prompt_payload(root: &Path, prompt: &str) -> String {
+    serde_json::json!({ "session_id": "p1", "cwd": root, "prompt": prompt }).to_string()
+}
+
+#[test]
+fn prompt_naming_a_big_indexed_file_gets_its_outline_up_front() {
+    let dir = common::fixture();
+    let (home, root, _) = indexed_with_a_big_file(&dir);
+    let payload = prompt_payload(&root, "be/services/big_service.py의 구조를 파악해줘.");
+    let reply = hook::respond(&home, "prompt", &payload);
+    assert!(reply.contains("def handler_7(request)"), "{reply}");
+    assert!(
+        reply.chars().count() <= hook::PROMPT_REPLY_CHARS,
+        "{}",
+        reply.len()
+    );
+    // 작은 파일은 그냥 읽는 편이 싸다. 인덱싱되지 않은 경로나 경로 없는 요청에도 말하지 않는다.
+    for quiet in [
+        "be/services/auth_service.py 를 설명해줘",
+        "no/such/file.py 를 고쳐줘",
+        "안녕, 오늘 뭐 할까?",
+    ] {
+        assert_eq!(
+            hook::respond(&home, "prompt", &prompt_payload(&root, quiet)),
+            "",
+            "{quiet}"
+        );
+    }
+    assert_eq!(
+        hook::respond(
+            &home,
+            "prompt",
+            &prompt_payload(dir.path(), "be/services/big_service.py")
+        ),
+        ""
+    );
+}
+
+#[test]
+fn prompt_naming_a_symbol_of_the_file_gets_its_callers_instead() {
+    let dir = common::fixture();
+    let (home, root, _) = indexed_with_a_big_file(&dir);
+    let payload = prompt_payload(
+        &root,
+        "be/services/auth_service.py 의 get_me 시그니처를 바꾸려 한다. 호출하는 곳을 모두 알려줘.",
+    );
+    let reply = hook::respond(&home, "prompt", &payload);
+    assert!(reply.contains("AuthService.get_me"), "{reply}");
+    assert!(reply.contains("me = self.auth.get_me(user_id)"), "{reply}");
+}

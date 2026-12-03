@@ -15,10 +15,22 @@ pub struct Server {
     cwd: PathBuf,
 }
 
+/// `target` 하나와 `targets` 여럿을 합친다.
+fn all_targets(target: String, targets: Option<Vec<String>>) -> Vec<String> {
+    let single = (!target.trim().is_empty()).then_some(target);
+    single
+        .into_iter()
+        .chain(targets.unwrap_or_default())
+        .collect()
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ImpactArgs {
-    /// 파일 경로, `파일::심볼`, `GET /api/v2/…` 형태의 엔드포인트, `table`, `table.column`, `repo:<이름>`, `app`
+    /// 파일 경로, `파일::심볼`, `GET /api/v2/…` 형태의 엔드포인트, `TAURI <명령>`, `table`, `table.column`, `repo:<이름>`, `app`
+    #[serde(default)]
     pub target: String,
+    /// 여러 대상을 한 번에 물을 때(같은 형식). 나눠 부르지 말고 여기에 모아 준다
+    pub targets: Option<Vec<String>>,
     /// 기본 출력이 직접 의존(부르는 곳)을 이미 전부 준다. 호출처를 모두 찾을 때도 필요 없다. true 는 간접 의존(호출자의 호출자 …)이 닿는 파일 전체와 이름만 일치 전부가 필요할 때만 준다
     pub full: Option<bool>,
     /// 현재 폴더가 속한 앱이 아닌 다른 앱을 볼 때의 앱 이름
@@ -36,7 +48,10 @@ pub struct SourceArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct OutlineArgs {
     /// 파일 경로, 폴더 경로, `repo:<이름>`
+    #[serde(default)]
     pub target: String,
+    /// 여러 파일·폴더를 한 번에 볼 때. 나눠 부르지 말고 여기에 모아 준다
+    pub targets: Option<Vec<String>>,
     /// 현재 폴더가 속한 앱이 아닌 다른 앱을 볼 때의 앱 이름
     pub app: Option<String>,
 }
@@ -92,11 +107,9 @@ impl Server {
         Parameters(args): Parameters<ImpactArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         self.call(move |home, cwd| {
-            let run = match args.full {
-                Some(true) => ops::impact_full,
-                _ => ops::impact,
-            };
-            run(home, cwd, args.app.as_deref(), &args.target)
+            let targets = all_targets(args.target, args.targets);
+            let full = args.full == Some(true);
+            ops::impact_many(home, cwd, args.app.as_deref(), &targets, full)
         })
         .await
     }
@@ -119,8 +132,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<OutlineArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(move |home, cwd| ops::outline(home, cwd, args.app.as_deref(), &args.target))
-            .await
+        self.call(move |home, cwd| {
+            let targets = all_targets(args.target, args.targets);
+            ops::outline_many(home, cwd, args.app.as_deref(), &targets)
+        })
+        .await
     }
 
     #[tool(
