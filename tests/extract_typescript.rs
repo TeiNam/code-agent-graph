@@ -443,3 +443,45 @@ fn ts_receiver_types_do_not_leak_between_functions() {
     let two = f.symbols.iter().find(|s| s.name == "two").unwrap();
     assert_eq!(two.unresolved_calls, ["getMe"]);
 }
+
+#[test]
+fn object_of_methods_over_a_fetch_wrapper_is_a_client() {
+    let dir = common::tree(&[
+        (
+            "src/api/client.ts",
+            "async function request<T>(path: string, init?: RequestInit): Promise<T> {\n\
+             const res = await fetch(`/api${path}`, { credentials: 'include', ...init });\n\
+             return res.json();\n}\n\n\
+             export const api = {\n\
+             get: <T>(path: string) => request<T>(path),\n\
+             post: <T>(path: string, body: unknown) =>\n\
+             request<T>(path, { method: 'POST', body: JSON.stringify(body) }),\n\
+             delete: (path: string) => request<void>(path, { method: 'DELETE' }),\n};\n\
+             export const other = { get: (key: string) => lookup(key) };\n",
+        ),
+        (
+            "src/features/episodes.ts",
+            "import { api } from '../api/client';\nimport { other } from '../api/client';\n\n\
+             export function listEpisodes(workId: string) {\n\
+             return api.get<Episode[]>(`/works/${workId}/episodes`);\n}\n\
+             export function removeEpisode(id: string) {\n    return api.delete(`/episodes/${id}`);\n}\n\
+             export function cached() {\n    return other.get('plain-key');\n}\n",
+        ),
+    ]);
+    let f = typescript::extract(dir.path(), &walk(dir.path()).unwrap());
+    let call = |func: &str| f.api_calls.iter().find(|c| c.function == func).cloned();
+    let list = call("listEpisodes").expect("래퍼를 거친 호출");
+    assert_eq!(
+        (list.method.as_str(), list.path.as_deref(), list.suffix_only),
+        ("GET", Some("/api/works/{}/episodes"), false)
+    );
+    let remove = call("removeEpisode").unwrap();
+    assert_eq!(
+        (remove.method.as_str(), remove.path.as_deref()),
+        ("DELETE", Some("/api/episodes/{}"))
+    );
+    // fetch 래퍼를 부르지 않는 객체는 클라이언트가 아니다.
+    assert!(call("cached").is_none());
+    // 래퍼 안의 fetch 자체는 호출 한 건으로 세지 않는다.
+    assert!(call("request").is_none(), "{:?}", f.api_calls);
+}

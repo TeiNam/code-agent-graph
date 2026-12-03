@@ -5,12 +5,13 @@ use super::tree::{children, line, load, named_children, text};
 use super::typescript_calls::{api_calls, Argument, Callee, RawCall};
 use super::typescript_commonjs as commonjs;
 use super::typescript_symbols::{scope, Declared};
+use super::typescript_wrappers as wrappers;
 use crate::model::{Problem, ProblemKind, RepoFacts};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use tree_sitter::Node;
 
-const HTTP_METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
+pub(super) const HTTP_METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 const MODULE_SUFFIXES: [&str; 11] = [
     "",
     ".ts",
@@ -183,7 +184,21 @@ fn parse_file(root: &Path, file: &str, files: &BTreeSet<&str>) -> TsFile {
                 ..empty
             };
             visit(tree.root_node(), &context, "", &mut out);
-            TsFile { scope, ..out }
+            let wrapped = wrappers::find(tree.root_node(), &source);
+            let is_wrapper_fetch = |call: &RawCall| {
+                matches!(call.callee, Callee::Fetch) && wrapped.wrappers.contains(&call.function)
+            };
+            TsFile {
+                scope,
+                calls: out
+                    .calls
+                    .iter()
+                    .filter(|c| !is_wrapper_fetch(c))
+                    .cloned()
+                    .collect(),
+                clients: [out.clients.clone(), wrapped.clients].concat(),
+                ..out
+            }
         }
         Err(problem) => TsFile {
             problems: vec![problem],
@@ -240,7 +255,7 @@ fn object_value<'t>(object: Node<'t>, key: &str, source: &str) -> Option<Node<'t
         .and_then(|pair| pair.child_by_field_name("value"))
 }
 
-fn call_arguments<'t>(call: Node<'t>) -> Vec<Node<'t>> {
+pub(super) fn call_arguments<'t>(call: Node<'t>) -> Vec<Node<'t>> {
     call.child_by_field_name("arguments")
         .map(named_children)
         .unwrap_or_default()
