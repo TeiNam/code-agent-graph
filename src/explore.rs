@@ -32,6 +32,22 @@ const ENDPOINT_BOOST: f64 = 1_000.0;
 const ENDPOINTS: usize = 3;
 /// 상위 심볼은 본문을 이만큼 더 길게 보여 준다.
 const SEED_LINES_FACTOR: usize = 2;
+/// 폴더를 물으면 파일마다 고르게 보이도록 심볼 하나의 본문을 이만큼만 싣는다.
+const FOLDER_SYMBOL_LINES: usize = 25;
+/// 스키마를 묻는 낱말. 이 중 하나가 나오면 테이블과 컬럼을 함께 적는다.
+const SCHEMA_WORDS: [&str; 9] = [
+    "table",
+    "tables",
+    "schema",
+    "column",
+    "columns",
+    "migration",
+    "테이블",
+    "스키마",
+    "컬럼",
+];
+/// 적는 테이블 수.
+const TABLES_SHOWN: usize = 40;
 /// 심볼마다 적는 사용처 이름 수.
 const USERS_SHOWN: usize = 6;
 /// 본문 없이 이름만 적는 나머지 심볼 수.
@@ -347,16 +363,14 @@ fn rendered(
     chosen: &[&Symbol],
     users: &HashMap<String, Vec<String>>,
     budget: usize,
+    lines_for: &dyn Fn(usize) -> usize,
 ) -> (String, Vec<String>) {
     let mut files: HashMap<PathBuf, Vec<String>> = HashMap::new();
     let mut sections: BTreeMap<(usize, usize), String> = BTreeMap::new();
     let mut file_order: Vec<(&str, &str)> = Vec::new();
     let (mut used, mut rest) = (0, Vec::new());
     for (rank, symbol) in chosen.iter().enumerate() {
-        let max_lines = match rank < SEEDS {
-            true => SYMBOL_MAX_LINES * SEED_LINES_FACTOR,
-            false => SYMBOL_MAX_LINES,
-        };
+        let max_lines = lines_for(rank);
         let path = Path::new(&symbol.repo).join(&symbol.file);
         let lines = files.entry(path.clone()).or_insert_with(|| {
             std::fs::read_to_string(&path)
@@ -400,6 +414,95 @@ fn rendered(
     (out, rest)
 }
 
+/// 질의가 말한 폴더(`crates/dbmon/src/store`). 인덱싱된 파일이 그 아래에 있어야 한다.
+fn folder_of(app: &AppRef, symbols: &[Symbol], query: &str) -> Option<String> {
+    query
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "/._-".contains(c)))
+        .map(|word| word.trim_matches(['/', '.']))
+        .filter(|word| word.contains('/'))
+        .find(|word| symbols.iter().any(|symbol| is_under(app, symbol, word)))
+        .map(str::to_string)
+}
+
+fn is_under(app: &AppRef, symbol: &Symbol, folder: &str) -> bool {
+    format!("/{}/{}", repo_name(app, &symbol.repo), symbol.file).contains(&format!("/{folder}/"))
+}
+
+/// 폴더 안 심볼을 파일을 돌아가며 한 개씩 고른다(파일 안에서는 점수 순).
+fn round_robin<'a>(symbols: &'a [Symbol], total: &HashMap<usize, f64>) -> Vec<&'a Symbol> {
+    // 낱말이 맞은 것 먼저, 테스트는 뒤로, 나머지는 파일에 나온 순서대로.
+    let mut order: Vec<usize> = total.keys().copied().collect();
+    order.sort_by(|a, b| {
+        let key = |at: &usize| (symbols[*at].local().starts_with("test"), symbols[*at].line);
+        total[b].total_cmp(&total[a]).then(key(a).cmp(&key(b)))
+    });
+    let mut by_file: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
+    for at in order {
+        let symbol = &symbols[at];
+        by_file
+            .entry((&symbol.repo, &symbol.file))
+            .or_default()
+            .push(at);
+    }
+    let longest = by_file.values().map(Vec::len).max().unwrap_or(0);
+    (0..longest)
+        .flat_map(|turn| by_file.values().filter_map(move |file| file.get(turn)))
+        .map(|at| &symbols[*at])
+        .collect()
+}
+
+/// 질의가 스키마를 묻거나 테이블 이름을 말하면 테이블과 컬럼을 한 줄씩 적는다.
+fn schema_section(store: &mut Store, app: &AppRef, query: &str) -> Result<String> {
+    let asked = terms(query);
+    let rows = store.run(
+        "MATCH (n:Extracted {app: $app}) WHERE n.kind IN ['Table', 'Column'] \
+         RETURN n.kind, n.name, n.file, n.line ORDER BY n.name",
+        params([("app", s(&app.uid))]),
+    )?;
+    let mut tables: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+    for row in &rows {
+        let (kind, name) = (text(&row[0]), text(&row[1]));
+        match name.split_once('.').filter(|_| kind == "Column") {
+            Some((table, column)) => {
+                let entry = tables.entry(table.to_string()).or_default();
+                entry.1.push(column.to_string());
+            }
+            None => {
+                let place = format!("{}:{}", text(&row[2]), int(&row[3]));
+                tables.entry(name).or_default().0 = place;
+            }
+        }
+    }
+    let about_schema = asked
+        .iter()
+        .any(|term| SCHEMA_WORDS.iter().any(|word| term.starts_with(word)));
+    let named: Vec<&String> = tables
+        .keys()
+        .filter(|table| asked.contains(&table.to_lowercase()))
+        .collect();
+    let shown: Vec<&String> = match (named.is_empty(), about_schema) {
+        (false, _) => named,
+        (true, true) => tables.keys().collect(),
+        (true, false) => return Ok(String::new()),
+    };
+    if shown.is_empty() {
+        return Ok(String::new());
+    }
+    let lines: String = shown
+        .iter()
+        .take(TABLES_SHOWN)
+        .map(|table| {
+            let (place, columns) = &tables[*table];
+            format!("  {table}  ({place}): {}\n", columns.join(", "))
+        })
+        .collect();
+    let more = match shown.len().checked_sub(TABLES_SHOWN) {
+        Some(more) if more > 0 => format!("  … 외 {more}개\n"),
+        _ => String::new(),
+    };
+    Ok(format!("테이블 {}개\n{lines}{more}", shown.len()))
+}
+
 /// 질의에 맞는 심볼들의 본문. `needs_name` 이면 질의가 심볼 이름을 통째로 말했을 때만 돌려준다.
 // shortcut: `list`·`get` 같은 흔한 영어 낱말도 이름으로 본다, 영어 요청에서 헛주입이 보이면 불용어를 둔다
 pub fn explore_within(
@@ -422,17 +525,49 @@ pub fn explore_within(
             .keys()
             .any(|at| match_of(&symbols[*at], term) >= EXACT_NAME)
     });
-    if direct.is_empty() || (needs_name && !named) {
+    if needs_name {
+        // 미리 넣을 때는 주석만 맞은 심볼을 싣지 않는다(한글 낱말은 주석에 흔해 헛짚는다).
+        let asked = terms(query);
+        direct.retain(|at, _| {
+            linked.contains(&symbols[*at].uid)
+                || asked
+                    .iter()
+                    .any(|term| match_of(&symbols[*at], term) >= NAME_WORD)
+        });
+    }
+    let folder = folder_of(app, &symbols, query);
+    let schema = schema_section(store, app, query)?;
+    if let Some(folder) = &folder {
+        // 폴더를 물었으면 그 안의 것만, 낱말이 맞지 않은 심볼도 후보로 둔다.
+        direct.retain(|at, _| is_under(app, &symbols[*at], folder));
+        for (at, symbol) in symbols.iter().enumerate() {
+            if is_under(app, symbol, folder) {
+                direct.entry(at).or_default();
+            }
+        }
+    }
+    let is_named = named || folder.is_some() || !schema.is_empty();
+    if (direct.is_empty() && schema.is_empty()) || (needs_name && !is_named) {
         return Ok(None);
     }
-    let total = with_neighbors(store, &symbols, direct)?;
+    let candidates: Vec<&Symbol> = match &folder {
+        Some(_) => round_robin(&symbols, &direct),
+        None => {
+            let total = with_neighbors(store, &symbols, direct)?;
+            ranked(&total).iter().map(|(at, _)| &symbols[*at]).collect()
+        }
+    };
     let mut chosen: Vec<&Symbol> = Vec::new();
-    for (at, _) in ranked(&total) {
-        let symbol = &symbols[at];
+    for symbol in candidates {
         if !chosen.iter().any(|picked| picked.overlaps(symbol)) {
             chosen.push(symbol);
         }
     }
+    let lines_for = |rank: usize| match (folder.is_some(), rank < SEEDS) {
+        (true, _) => FOLDER_SYMBOL_LINES,
+        (false, true) => SYMBOL_MAX_LINES * SEED_LINES_FACTOR,
+        (false, false) => SYMBOL_MAX_LINES,
+    };
     let uids: Vec<&str> = chosen.iter().map(|symbol| symbol.uid.as_str()).collect();
     let users = users_of(store, &uids)?;
     let noted = note_search::matching(store, app, query, NOTE_WORDS, NOTES_SHOWN)?;
@@ -440,8 +575,10 @@ pub fn explore_within(
         true => String::new(),
         false => note_search::render(store, app, &noted)?,
     };
-    let fixed = notes.chars().count() + FOOTER.chars().count() + REST_SHOWN * 80;
-    let (shown, rest) = rendered(app, &chosen, &users, max_chars.saturating_sub(fixed));
+    let fixed =
+        notes.chars().count() + schema.chars().count() + FOOTER.chars().count() + REST_SHOWN * 80;
+    let budget = max_chars.saturating_sub(fixed);
+    let (shown, rest) = rendered(app, &chosen, &users, budget, &lines_for);
     let more = match rest.is_empty() {
         true => String::new(),
         false => format!(
@@ -453,7 +590,7 @@ pub fn explore_within(
                 .join(", ")
         ),
     };
-    Ok(Some(format!("{notes}{shown}{more}\n{FOOTER}")))
+    Ok(Some(format!("{notes}{schema}{shown}{more}\n{FOOTER}")))
 }
 
 /// 질문이나 이름 묶음에 맞는 심볼들의 본문.

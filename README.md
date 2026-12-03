@@ -157,7 +157,7 @@ real-graph/src/hook.rs::cwd_of  :65-68
 | `real-graph index` | Re-indexes the app. Queries do this on their own when files changed |
 | `real-graph impact <target>...` | Direct dependents with the calling line of code, indirect dependents as counts per file, and what the target uses |
 | `real-graph impact --full <target>` | The same layout without the caps: every name-only match, every file reached indirectly with its count, everything the target uses |
-| `real-graph explore <question or names>` | Picks the relevant symbols and returns their source with line numbers, grouped by file (up to 16,000 characters), with what they call, who uses them and related notes. Naming a route also brings its handler and the frontend code that calls it |
+| `real-graph explore <question or names>` | Picks the relevant symbols and returns their source with line numbers, grouped by file (up to 16,000 characters), with what they call, who uses them and related notes. Naming a route also brings its handler and the frontend code that calls it. Naming a folder spreads the output over the files in it, and asking about the schema or naming a table lists tables with their columns |
 | `real-graph source <file::symbol>...` | The body of each symbol with line numbers (at most 300 lines each) |
 | `real-graph outline <file\|folder\|repo:name>...` | File: each symbol's signature, line range, tables, callers and callees. Folder or repository: the exported signatures of each file, falling back to names when the folder is large |
 | `real-graph search <text>` | Finds files, symbols, endpoints, tables and columns by part of a name or path, and notes whose text contains every word of the query |
