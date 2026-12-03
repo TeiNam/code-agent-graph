@@ -167,6 +167,18 @@ fn impact_is_brief_by_default_and_shows_the_calling_line() {
         "{full}"
     );
     assert!(!full.contains("full 로 본다"), "{full}");
+    // 이름을 텍스트로 찾은 결과를 함께 준다: 목록에 없는 줄만 적으므로 다시 grep 하지 않아도 된다.
+    assert!(
+        out.contains("텍스트 확인: `get_me` 가 나오는 줄 4개 = 위 목록 2 + 그 밖 2"),
+        "{out}"
+    );
+    assert!(out.contains(":14  | async def get_me():"), "{out}");
+    assert!(out.contains(":8  | def get_me(self, user_id):"), "{out}");
+    // 앱 전체의 미해석 숫자는 이 대상과 무관하다. 기본 출력에는 싣지 않는다.
+    assert!(
+        !out.contains("파싱 실패") && full.contains("파싱 실패"),
+        "{out}"
+    );
 }
 
 #[test]

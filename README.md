@@ -208,17 +208,18 @@ A symbol target gives a narrower answer than its file.
 |---|---|
 | `직접 의존 N곳 (고치면 함께 확인)` | Places that use the target directly. `:15 name \| code` is the line, the symbol there, and the code on that line |
 | `간접 의존 N곳` | Places that reach the target through others, as counts per repository and file |
+| `텍스트 확인` | The target's name searched as plain text. Lines already in the list are counted; the rest (definition, imports, comments, a second call in the same caller) are shown, so there is no need to grep again |
 | `이 대상이 쓰는 것` | What the target itself uses |
 | `기록` | Notes attached to the target, or to the file and its symbols |
 | `기록 뒤 파일이 바뀜` | The file changed after the note was written. Check the note and `forget` it if it is wrong |
-| `uses` / `used by N곳` | Confirmed links out of and into a symbol |
+| `uses` / `used by N곳` | Confirmed links out of and into a symbol. Left out when a file's outline passes 80 lines; ask `impact` for one symbol instead |
 | `reads` / `writes` | Tables and columns a symbol reads or writes |
 | `수신자 미상 호출` | Method calls whose receiver type is unknown, kept by name |
 | `(이름만 일치)` | Name-only match: a call to a method with this name on an unknown receiver. Read the line to confirm |
 | `(심볼 미상)` | The file imports the target's module as a whole, so which symbol it uses is unknown |
 | `(확신 낮음)`, `(컬럼 미상)` | SQL assembled at run time: the table is known, the columns are not |
 | `⚠ 낡음` | The repository changed and could not be re-indexed (another process is writing) |
-| `범위` | Which commit was indexed and how many things were left unresolved. If a count is not zero, that many links may be missing |
+| `범위` | Which commit was indexed. `--full` and `status` add how many things were left unresolved |
 
 ## What is extracted
 

@@ -724,7 +724,8 @@ pub(crate) fn notes_section(notes: &[NoteView]) -> String {
     format!("기록\n{lines}")
 }
 
-pub(crate) fn coverage_section(coverage: &Coverage) -> String {
+/// 인덱싱한 커밋과 낡은 레포.
+pub(crate) fn coverage_head(coverage: &Coverage) -> String {
     let mut out = "범위\n".to_string();
     for name in &coverage.stale {
         out.push_str(&format!(
@@ -737,6 +738,11 @@ pub(crate) fn coverage_section(coverage: &Coverage) -> String {
         .map(|repo| format!("{} @ {}", repo.name, commit_label(&repo.head_commit)))
         .collect();
     out.push_str(&format!("  {}\n", repos.join("  ")));
+    out
+}
+
+pub(crate) fn coverage_section(coverage: &Coverage) -> String {
+    let mut out = coverage_head(coverage);
     out.push_str(&format!(
         "  {} {} · {} {} · {} {} · {} {} · {} {}\n",
         problem_label("UnresolvedCall"),

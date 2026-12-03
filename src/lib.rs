@@ -4,6 +4,7 @@ pub mod hook;
 pub mod impact;
 pub mod impact_brief;
 mod impact_symbols;
+mod impact_text;
 pub mod index;
 pub mod mcp;
 pub mod model;

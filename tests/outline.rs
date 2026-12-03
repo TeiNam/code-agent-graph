@@ -87,14 +87,15 @@ fn outline_of_nothing_is_an_error() {
 #[test]
 fn long_outlines_are_cut_with_a_count() {
     let dir = common::fixture();
-    let body: String = (0..150)
+    // 관계 줄을 뺀 뒤에도 한도를 넘는 파일.
+    let body: String = (0..250)
         .map(|n| format!("def f{n}(x):\n    return other.call{n}(x)\n\n"))
         .collect();
     std::fs::write(common::app_root(&dir).join("be/big.py"), body).unwrap();
     let (mut s, app, _) = common::indexed(&dir);
     let out = outline::outline(&mut s, &app, &common::app_root(&dir), "be/big.py").unwrap();
     assert_eq!(out.lines().count(), outline::MAX_OUTLINE_LINES + 1, "{out}");
-    assert!(out.trim_end().ends_with("… 외 101개"), "{out}");
+    assert!(out.trim_end().ends_with("… 외 52개"), "{out}");
 }
 
 #[test]
@@ -109,4 +110,28 @@ fn long_signatures_keep_a_gap_before_the_range() {
     let (mut s, app, _) = common::indexed(&dir);
     let out = outline::outline(&mut s, &app, &common::app_root(&dir), "be/wide.py").unwrap();
     assert!(out.contains(&format!("    {long}  :2-3")), "{out}");
+}
+
+#[test]
+fn large_file_outline_keeps_every_signature_and_drops_the_link_lines() {
+    const FUNCTIONS: usize = 60;
+    let dir = common::fixture();
+    let body: String = (0..FUNCTIONS)
+        .map(|n| format!("def handler_{n}(request):\n    return shared(request, {n})\n\n\n"))
+        .collect();
+    let source = format!("def shared(request, n):\n    return n\n\n\n{body}");
+    std::fs::write(common::app_root(&dir).join("be/services/many.py"), source).unwrap();
+    let (mut s, app, _) = common::indexed(&dir);
+    let out =
+        outline::outline(&mut s, &app, &common::app_root(&dir), "be/services/many.py").unwrap();
+    for n in [0, FUNCTIONS - 1] {
+        assert!(out.contains(&format!("def handler_{n}(request)")), "{out}");
+    }
+    assert!(!out.contains("곳:") && !out.contains("uses    "), "{out}");
+    assert!(out.contains("impact"), "{out}");
+    assert!(
+        out.lines().count() <= FUNCTIONS + 4,
+        "{}",
+        out.lines().count()
+    );
 }

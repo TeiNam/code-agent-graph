@@ -3,7 +3,7 @@
 //! 전체 탐색 결과(`impact::render`)는 줄마다 대상 경로를 되풀이하고 여러 단계를 모두 적어
 //! 길다. 여기서는 에이전트가 다시 grep 하지 않아도 되게 코드 한 줄을 싣고 나머지를 줄인다.
 
-use crate::impact::{coverage_section, notes_section, Hit, ImpactReport};
+use crate::impact::{coverage_head, coverage_section, notes_section, Hit, ImpactReport};
 use crate::impact_symbols::Basis;
 use crate::model::Confidence;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -50,7 +50,7 @@ fn is_code(hit: &Hit) -> bool {
     matches!(hit.label.as_str(), "File" | "Symbol")
 }
 
-fn file_of(hit: &Hit) -> &str {
+pub(crate) fn file_of(hit: &Hit) -> &str {
     if hit.file.is_empty() {
         hit.name.split("::").next().unwrap_or(&hit.name)
     } else {
@@ -304,10 +304,14 @@ fn rendered(report: &ImpactReport, roots: &Roots, full: bool) -> String {
     };
     [
         format!("대상: {}\n", report.target),
-        dependents(report, roots, full),
+        dependents(report, roots, full) + &crate::impact_text::section(report, roots),
         dependencies(report, full),
         notes_section(&report.notes),
-        format!("{}{hint}", coverage_section(&report.coverage)),
+        // 앱 전체의 미해석 숫자는 이 대상과 무관하다. 기본 출력에는 커밋과 낡음만 싣는다.
+        match full {
+            true => coverage_section(&report.coverage),
+            false => format!("{}{hint}", coverage_head(&report.coverage)),
+        },
     ]
     .join("\n")
 }
