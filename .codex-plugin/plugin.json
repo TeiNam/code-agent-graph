@@ -1,6 +1,7 @@
 {
   "name": "real-graph",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Remembers cross-repo links (frontend call, backend endpoint, table and column) and symbol structure in a graph, so an agent can see structure and change impact without re-reading the code.",
   "author": {
     "name": "TeiNam",
@@ -23,7 +24,7 @@
   "interface": {
     "displayName": "real-graph",
     "shortDescription": "See code structure and change impact from a graph instead of re-reading files.",
-    "longDescription": "real-graph indexes Python, TypeScript, JavaScript, React, Rust and SQL into an embedded graph database. Its MCP tools show a file's symbols without opening it (outline), list what to check when you change a function, endpoint, table or column (impact), find targets by name (search), and keep notes attached to code (note, forget). The real-graph binary must be on PATH.",
+    "longDescription": "real-graph indexes Python, TypeScript, JavaScript, React, Rust and SQL into an embedded graph database. Its MCP tools show a file's symbols without opening it (outline), return the body of one function or class (source), list what to check when you change a function, endpoint, table or column (impact), find targets by name (search), and keep notes attached to code (note, forget). The real-graph binary must be on PATH.",
     "developerName": "TeiNam",
     "category": "Developer Tools",
     "capabilities": ["Skills", "MCP tools"],

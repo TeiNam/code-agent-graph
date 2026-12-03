@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "레포를 넘는 연결을 그래프 DB 에 기억해 연계 수정을 돕는 CLI 겸 MCP 서버"
 rust-version = "1.99"
+license = "MIT"
 
 [lib]
 name = "real_graph"

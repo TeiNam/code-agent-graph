@@ -13,6 +13,7 @@ pub mod typescript;
 mod typescript_calls;
 mod typescript_commonjs;
 mod typescript_symbols;
+mod typescript_wrappers;
 
 use crate::model::{KnownTables, RepoFacts, Schema};
 use anyhow::{Context, Result};
