@@ -19,6 +19,7 @@ It is a CLI, an MCP server, and a plugin for both Claude Code and Codex. The gra
 ## Contents
 
 - [How it works](#how-it-works)
+- [Measured effect](#measured-effect)
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Commands](#commands)
@@ -46,6 +47,22 @@ repositories ──tree-sitter──▶ facts ──resolve──▶ graph (Rela
 - **Connect across repositories.** A frontend `axios`/`fetch` call is paired with the backend endpoint that has the same method and path. SQL strings are tied to the tables and columns in your schema files.
 - **Stay fresh.** Queries check whether files changed since the last index and re-index first.
 - **Remember.** Notes (rules, pitfalls, review comments) attach to a file, symbol, endpoint, table or column and come back with every later `impact` on that target and `outline` of that file. A note older than its file is flagged so it can be checked instead of trusted.
+
+## Measured effect
+
+Measured on three of the author's own projects (Rust, Python + TypeScript, Tauri), with Claude Code on Sonnet, running the same task with and without real-graph. Tokens are total input tokens (new + cache read).
+
+| Task | Tokens vs. without | Runs |
+|---|---|---|
+| Questions about how the code works (fresh index, no notes) | −29.7%, turns −37%, time −17% | 9 questions × 4 |
+| Questions after an initial analysis (reading stored notes) | −12.5% | 9 questions × 2 |
+| Edit: change a function with many callers (33 call sites) | −24.3% | 4 vs. 4 |
+| Edit: add a field across many files (backend + frontend, TS + Rust) | about the same (−1%) | 2 tasks, 4 vs. 4 |
+
+- It seems to help most when you ask how something works or where it is: 8 of the 9 questions used fewer tokens.
+- For edits, the gain is small or none, but nothing got worse: all 24 edit runs compiled at the same rate with and without (`cargo check`, `tsc`), and both conditions missed the same test fixture once.
+- The initial analysis that fills the notes cost about 4.1M tokens, so stored notes pay off only after roughly 30 questions per project. Notes are rarely written on their own during work.
+- Runs vary by 30–50% within the same condition; read the edit numbers as "no loss" rather than a precise gain. Answer content was not graded (only that cited `file:line` exist), and large repositories (thousands of files) and Codex were not measured.
 
 ## Install
 
