@@ -100,3 +100,19 @@ fn a_long_function_shows_the_part_the_question_is_about_not_just_its_head() {
     assert!(shown.contains("special_marker_call(request)"), "{shown}");
     assert!(!shown.contains("step_150 = 150"), "{shown}");
 }
+
+#[test]
+fn explore_follows_calls_two_steps_down() {
+    let dir = common::fixture();
+    let root = common::app_root(&dir);
+    std::fs::write(
+        root.join("be/services/chain_service.py"),
+        "def entry_point():\n    return middle_step()\n\n\ndef middle_step():\n    return deep_leaf()\n\n\n\
+         def deep_leaf():\n    return \"leaf-marker-value\"\n",
+    )
+    .unwrap();
+    let home = dir.path().join("home");
+    ops::add(&home, &root).unwrap();
+    let shown = ops::explore(&home, &root, None, "entry_point").unwrap();
+    assert!(shown.contains("leaf-marker-value"), "{shown}");
+}

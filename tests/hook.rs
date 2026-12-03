@@ -275,3 +275,68 @@ fn prompt_naming_a_symbol_without_a_file_gets_its_source_up_front() {
         reply.len()
     );
 }
+
+#[test]
+fn edit_requests_are_told_apart_from_questions() {
+    for edit in [
+        "map_sdk_err 에 두 번째 매개변수를 추가해줘",
+        "이 함수의 이름을 바꿔줘",
+        "에피소드 편집 화면에 메모 입력란을 넣고 저장되게 해줘",
+        "Refactor the session store",
+    ] {
+        assert!(hook::is_edit_request(edit), "{edit}");
+    }
+    for question in [
+        "이 함수를 호출하는 곳을 모두 알려줘. 코드는 고치지 마.",
+        "시그니처를 바꾸려 한다. 영향받는 곳을 정리해줘. 수정하지 마.",
+        "회의 녹음 흐름을 설명해줘",
+        "How does the session store work? Do not modify anything.",
+    ] {
+        assert!(!hook::is_edit_request(question), "{question}");
+    }
+}
+
+#[test]
+fn an_edit_request_gets_a_smaller_injection_than_a_question() {
+    let dir = common::fixture();
+    let (home, root, _) = indexed_with_a_big_file(&dir);
+    // 구조만으로도 수정 요청의 한도를 넘는 큰 파일.
+    let huge: String = (0..150)
+        .map(|n| {
+            format!(
+                "def huge_handler_number_{n}(request, response, context):\n    return {n}\n\n\n"
+            )
+        })
+        .collect();
+    std::fs::write(root.join("be/services/huge_service.py"), huge).unwrap();
+    let edit = prompt_payload(
+        &root,
+        "be/services/huge_service.py 의 모든 핸들러에 로깅을 추가해줘",
+    );
+    let reply = hook::respond(&home, "prompt", &edit);
+    assert!(!reply.is_empty());
+    assert!(
+        reply.chars().count() <= hook::PROMPT_EDIT_REPLY_CHARS,
+        "{}",
+        reply.chars().count()
+    );
+    let question = prompt_payload(&root, "be/services/huge_service.py 의 구조를 설명해줘");
+    let asked = hook::respond(&home, "prompt", &question);
+    assert!(
+        asked.chars().count() > reply.chars().count(),
+        "{}",
+        asked.chars().count()
+    );
+}
+
+#[test]
+fn a_schema_question_does_not_get_every_table_injected_up_front() {
+    let dir = common::fixture();
+    let (home, root, _) = indexed_with_a_big_file(&dir);
+    // 테이블 전체 목록은 explore 를 부르면 준다. 미리 넣는 것은 이름을 말한 테이블뿐이다.
+    let general = prompt_payload(&root, "DB 테이블 스키마가 어떻게 되어 있는지 정리해줘");
+    assert_eq!(hook::respond(&home, "prompt", &general), "");
+    let named = prompt_payload(&root, "user 테이블에 컬럼을 하나 더하려 한다. 무엇이 있나");
+    let reply = hook::respond(&home, "prompt", &named);
+    assert!(reply.contains("nickname"), "{reply}");
+}

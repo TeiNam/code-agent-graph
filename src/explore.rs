@@ -500,7 +500,12 @@ fn round_robin<'a>(symbols: &'a [Symbol], total: &HashMap<usize, f64>) -> Vec<&'
 }
 
 /// 질의가 스키마를 묻거나 테이블 이름을 말하면 테이블과 컬럼을 한 줄씩 적는다.
-fn schema_section(store: &mut Store, app: &AppRef, query: &str) -> Result<String> {
+fn schema_section(
+    store: &mut Store,
+    app: &AppRef,
+    query: &str,
+    named_only: bool,
+) -> Result<String> {
     let asked = terms(query);
     let rows = store.run(
         "MATCH (n:Extracted {app: $app}) WHERE n.kind IN ['Table', 'Column'] \
@@ -528,6 +533,10 @@ fn schema_section(store: &mut Store, app: &AppRef, query: &str) -> Result<String
         .keys()
         .filter(|table| asked.contains(&table.to_lowercase()))
         .collect();
+    // 미리 넣을 때는 스키마를 물으면서 테이블 이름까지 말한 경우만이다(전체 목록은 부를 때 준다).
+    if named_only && (named.is_empty() || !about_schema) {
+        return Ok(String::new());
+    }
     let shown: Vec<&String> = match (named.is_empty(), about_schema) {
         (false, _) => named,
         (true, true) => tables.keys().collect(),
@@ -584,7 +593,7 @@ pub fn explore_within(
         });
     }
     let folder = folder_of(app, &symbols, query);
-    let schema = schema_section(store, app, query)?;
+    let schema = schema_section(store, app, query, needs_name)?;
     if let Some(folder) = &folder {
         // 폴더를 물었으면 그 안의 것만, 낱말이 맞지 않은 심볼도 후보로 둔다.
         direct.retain(|at, _| is_under(app, &symbols[*at], folder));
