@@ -258,3 +258,20 @@ fn regex_lite(text: &str, needle: &str) -> bool {
             .is_some_and(|c| c.is_ascii_digit())
     })
 }
+
+#[test]
+fn prompt_naming_a_symbol_without_a_file_gets_its_source_up_front() {
+    let dir = common::fixture();
+    let (home, root, _) = indexed_with_a_big_file(&dir);
+    let asked = prompt_payload(
+        &root,
+        "AuthService 가 사용자 정보를 어떻게 가져오는지 설명해줘",
+    );
+    let reply = hook::respond(&home, "prompt", &asked);
+    assert!(reply.contains("def get_me(self, user_id):"), "{reply}");
+    assert!(
+        reply.chars().count() <= hook::PROMPT_REPLY_CHARS,
+        "{}",
+        reply.len()
+    );
+}
