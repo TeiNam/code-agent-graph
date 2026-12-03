@@ -241,3 +241,32 @@ fn note_on_a_class_shows_for_its_methods() {
     let r = impact::impact(&mut s, &app, &method, vec![]).unwrap();
     assert!(r.notes.iter().any(|n| n.id == id), "{:?}", r.notes.len());
 }
+
+#[test]
+fn outline_carries_the_notes_of_a_file_and_flags_ones_older_than_the_file() {
+    use real_graph::outline;
+    let dir = common::fixture();
+    let (mut s, app, _) = common::indexed(&dir);
+    let root = common::app_root(&dir);
+    let file = "be/services/auth_service.py";
+    let method =
+        impact::parse_target(&mut s, &app, &root, &format!("{file}::AuthService.get_me")).unwrap();
+    let summary = "user 테이블에서 닉네임만 읽는다. 캐시 없음";
+    notes::add_note(&mut s, &app, &[method], summary, NoteKind::Summary).unwrap();
+    let fresh = outline::outline(&mut s, &app, &root, file).unwrap();
+    assert!(fresh.contains(&format!("[summary] {summary}")), "{fresh}");
+    assert!(!fresh.contains("바뀜"), "{fresh}");
+    // 다른 파일의 구조에는 나오지 않는다.
+    let other = outline::outline(&mut s, &app, &root, "be/services/report_service.py").unwrap();
+    assert!(!other.contains(summary), "{other}");
+    // 기록한 뒤 파일이 바뀌면 낡았을 수 있다고 알린다.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let path = root.join(file);
+    std::fs::write(
+        &path,
+        std::fs::read_to_string(&path).unwrap() + "\n# 변경\n",
+    )
+    .unwrap();
+    let stale = outline::outline(&mut s, &app, &root, file).unwrap();
+    assert!(stale.contains("기록 뒤 파일이 바뀜"), "{stale}");
+}

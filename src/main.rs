@@ -39,6 +39,17 @@ enum Command {
     Impact {
         /// 파일 경로, 파일::심볼, "GET /api/v2/…", table, table.column, repo:<이름>, app
         target: String,
+        /// 간접 의존과 이름만 일치를 전부 보여 준다
+        #[arg(long)]
+        full: bool,
+        #[arg(long)]
+        app: Option<String>,
+    },
+    /// 심볼(함수·메서드·클래스)의 본문만 줄 번호와 함께 보여 준다
+    Source {
+        /// 파일::심볼 (여러 개 줄 수 있다)
+        #[arg(required = true)]
+        targets: Vec<String>,
         #[arg(long)]
         app: Option<String>,
     },
@@ -76,6 +87,8 @@ enum Command {
     },
     /// stdio MCP 서버로 실행한다
     Serve,
+    /// Claude Code 훅이 부른다(표준 입력의 훅 JSON 을 읽는다). 이벤트: session-start, pre-read
+    Hook { event: String },
 }
 
 fn home() -> Result<PathBuf> {
@@ -99,7 +112,11 @@ fn run(cli: Cli) -> Result<String> {
             paths,
         } => ops::add_group(&home, &name, &paths),
         Command::Index { app } => ops::index(&home, &cwd, app.as_deref()),
-        Command::Impact { target, app } => ops::impact(&home, &cwd, app.as_deref(), &target),
+        Command::Impact { target, full, app } => {
+            let run = if full { ops::impact_full } else { ops::impact };
+            run(&home, &cwd, app.as_deref(), &target)
+        }
+        Command::Source { targets, app } => ops::source(&home, &cwd, app.as_deref(), &targets),
         Command::Outline { target, app } => ops::outline(&home, &cwd, app.as_deref(), &target),
         Command::Note {
             text,
@@ -110,6 +127,12 @@ fn run(cli: Cli) -> Result<String> {
         Command::Forget { id } => ops::forget(&home, &id),
         Command::Search { query, app } => ops::search(&home, &cwd, app.as_deref(), &query),
         Command::Status { app } => ops::status(&home, &cwd, app.as_deref()),
+        Command::Hook { event } => {
+            let mut payload = String::new();
+            // 훅은 어떤 경우에도 작업을 막지 않는다: 입력을 못 읽으면 빈 입력으로 본다.
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut payload).unwrap_or_default();
+            Ok(real_graph::hook::respond(&home, &event, &payload))
+        }
         Command::Serve => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()

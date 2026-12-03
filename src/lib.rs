@@ -1,6 +1,8 @@
 pub mod extract;
 pub mod graph;
+pub mod hook;
 pub mod impact;
+pub mod impact_brief;
 mod impact_symbols;
 pub mod index;
 pub mod mcp;
@@ -9,4 +11,5 @@ pub mod notes;
 pub mod ops;
 pub mod outline;
 pub mod registry;
+pub mod source;
 pub mod store;

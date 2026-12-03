@@ -112,11 +112,44 @@ fn stale_warning(stale: &[String]) -> String {
         .collect()
 }
 
-pub fn impact(home: &Path, cwd: &Path, app: Option<&str>, target: &str) -> Result<String> {
+fn impact_report(
+    home: &Path,
+    cwd: &Path,
+    app: Option<&str>,
+    target: &str,
+) -> Result<(impact::ImpactReport, AppRef)> {
     let mut fresh = fresh(home, cwd, app)?;
     let target = impact::parse_target(&mut fresh.store, &fresh.app, cwd, target)?;
     let report = impact::impact(&mut fresh.store, &fresh.app, &target, fresh.stale)?;
-    Ok(impact::render(&report))
+    Ok((report, fresh.app))
+}
+
+/// 직접 의존하는 곳과 부르는 줄의 코드. 간접 의존은 요약한다.
+pub fn impact(home: &Path, cwd: &Path, app: Option<&str>, target: &str) -> Result<String> {
+    let (report, app) = impact_report(home, cwd, app, target)?;
+    let roots = app
+        .repos
+        .iter()
+        .map(|repo| (repo.name.clone(), repo.path.clone()))
+        .collect();
+    Ok(crate::impact_brief::render(&report, &roots))
+}
+
+/// 모든 단계의 의존과 이름만 일치 전부.
+pub fn impact_full(home: &Path, cwd: &Path, app: Option<&str>, target: &str) -> Result<String> {
+    Ok(impact::render(&impact_report(home, cwd, app, target)?.0))
+}
+
+pub fn source(home: &Path, cwd: &Path, app: Option<&str>, targets: &[String]) -> Result<String> {
+    let mut fresh = fresh(home, cwd, app)?;
+    let shown = crate::source::source(&mut fresh.store, &fresh.app, cwd, targets)?;
+    Ok(stale_warning(&fresh.stale) + &shown)
+}
+
+/// `cwd` 가 속한 등록된 앱의 이름.
+pub fn app_name(home: &Path, cwd: &Path) -> Result<String> {
+    let mut store = open_read(home)?;
+    Ok(pick_app(&mut store, cwd, None)?.name)
 }
 
 pub fn outline(home: &Path, cwd: &Path, app: Option<&str>, target: &str) -> Result<String> {

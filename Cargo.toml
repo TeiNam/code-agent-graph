@@ -21,6 +21,7 @@ relate = { git = "https://github.com/relatedb/relate", rev = "59845e33b02b706e93
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "macros", "transport-io", "schemars"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 sqlparser = "0.64.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 tree-sitter = "0.27.2"

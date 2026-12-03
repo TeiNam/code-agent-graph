@@ -1,4 +1,4 @@
-//! stdio MCP 서버. 도구 다섯 개가 `ops` 를 그대로 부른다.
+//! stdio MCP 서버. 도구 여섯 개가 `ops` 를 그대로 부른다.
 
 use crate::ops;
 use anyhow::{Context, Result};
@@ -19,6 +19,16 @@ pub struct Server {
 pub struct ImpactArgs {
     /// 파일 경로, `파일::심볼`, `GET /api/v2/…` 형태의 엔드포인트, `table`, `table.column`, `repo:<이름>`, `app`
     pub target: String,
+    /// true 면 간접 의존(호출자의 호출자 …)과 이름만 일치를 전부 보여 준다. 기본은 직접 의존만
+    pub full: Option<bool>,
+    /// 현재 폴더가 속한 앱이 아닌 다른 앱을 볼 때의 앱 이름
+    pub app: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SourceArgs {
+    /// 본문을 볼 심볼들. `파일::심볼` 형식 (예: `be/services/auth_service.py::AuthService.get_me`)
+    pub targets: Vec<String>,
     /// 현재 폴더가 속한 앱이 아닌 다른 앱을 볼 때의 앱 이름
     pub app: Option<String>,
 }
@@ -75,13 +85,30 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "파일·함수·엔드포인트·테이블·컬럼을 고치기 전에 호출한다. 레포를 넘어 따라 확인할 위치와 관련 기록을 돌려준다. target 예: `be/services/auth_service.py`, `be/services/auth_service.py::AuthService.get_me`, `GET /api/v2/auth/me`, `user`, `user.nickname`."
+        description = "함수·클래스·엔드포인트·테이블·컬럼을 누가 쓰는지 찾을 때, 그리고 고치기 전에 호출한다(grep 대신). 직접 의존하는 곳을 부르는 줄의 코드와 함께 돌려주고, 레포를 넘는 간접 의존과 관련 기록을 요약한다. target 예: `be/services/auth_service.py`, `be/services/auth_service.py::AuthService.get_me`, `GET /api/v2/auth/me`, `user`, `user.nickname`."
     )]
     async fn impact(
         &self,
         Parameters(args): Parameters<ImpactArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(move |home, cwd| ops::impact(home, cwd, args.app.as_deref(), &args.target))
+        self.call(move |home, cwd| {
+            let run = match args.full {
+                Some(true) => ops::impact_full,
+                _ => ops::impact,
+            };
+            run(home, cwd, args.app.as_deref(), &args.target)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "함수·메서드·클래스 하나의 본문만 줄 번호와 함께 돌려준다. 심볼 하나를 보려고 파일을 통째로 읽지 않는다. 여러 개를 한 번에 줄 수 있다."
+    )]
+    async fn source(
+        &self,
+        Parameters(args): Parameters<SourceArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(move |home, cwd| ops::source(home, cwd, args.app.as_deref(), &args.targets))
             .await
     }
 
@@ -136,7 +163,15 @@ impl Server {
     }
 }
 
-#[tool_handler]
+// 도구 스키마가 지연 로드돼도 항상 에이전트에게 보이는 안내(매크로가 리터럴만 받는다).
+#[tool_handler(
+    instructions = "이 작업 폴더의 코드는 real-graph 그래프에 인덱싱돼 있다. \
+소스 파일을 통째로 읽거나 호출처를 grep 하기 전에 이 서버의 도구를 먼저 쓴다. \
+파일·폴더의 구조는 outline: 심볼의 시그니처, 줄 범위, 호출 관계를 파일 전체보다 훨씬 적은 양으로 준다. \
+함수·클래스 하나의 본문은 source: 그 심볼의 줄만 준다. \
+누가 쓰는지, 고치면 무엇을 확인할지는 impact: 부르는 줄의 코드까지 주므로 다시 grep 하지 않는다. \
+정확한 이름을 모르면 search."
+)]
 impl ServerHandler for Server {}
 
 /// 표준 입출력으로 MCP 요청을 받는다. 대상 앱은 서버를 띄운 폴더로 정한다.

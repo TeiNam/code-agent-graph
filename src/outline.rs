@@ -2,19 +2,22 @@
 
 use crate::impact::{file_candidates, file_target, repo_path, Target};
 use crate::registry::AppRef;
-use crate::store::{int, params, s, text, Store};
+use crate::store::{flag, int, params, s, text, Store};
 use anyhow::{bail, Result};
 use std::collections::BTreeMap;
 use std::path::Path;
 
 /// 한 번에 보여 주는 최대 줄 수.
 pub const MAX_OUTLINE_LINES: usize = 200;
-/// 시그니처 뒤 줄 범위를 맞추는 칸.
-const SIGNATURE_WIDTH: usize = 54;
 const MAX_USES_SHOWN: usize = 5;
 const MAX_USERS_SHOWN: usize = 3;
+/// 폴더 보기의 줄 수 한도. 파일들이 이 안에서 시그니처 몫을 나눠 갖는다.
+pub const MAX_FOLDER_LINES: usize = 200;
+/// 파일당 시그니처 몫이 이보다 작으면 이름만 적는다.
+const MIN_FOLDER_SYMBOLS: usize = 3;
 /// 폴더 보기에서 파일 하나에 적는 심볼 이름 수.
 const MAX_NAMES_SHOWN: usize = 12;
+const STALE_NOTE: &str = " — 기록 뒤 파일이 바뀜. 맞는지 확인하고 틀리면 forget";
 const TOP_INDENT: usize = 2;
 const METHOD_INDENT: usize = 4;
 const DETAIL_INDENT: usize = 4;
@@ -140,7 +143,16 @@ fn some_of(names: &[String], max: usize) -> String {
     format!("{}{more}", shown.join(", "))
 }
 
-fn symbol_lines(symbol: &Symbol, links: Option<&Links>) -> Vec<String> {
+/// 이 파일의 심볼은 파일 경로를 떼고 이름만 남긴다.
+fn local_names(names: &[String], file: &str) -> Vec<String> {
+    let own = format!("{file}::");
+    names
+        .iter()
+        .map(|name| name.strip_prefix(&own).unwrap_or(name).to_string())
+        .collect()
+}
+
+fn symbol_lines(symbol: &Symbol, links: Option<&Links>, file: &str) -> Vec<String> {
     let indent = if symbol.parent.is_empty() {
         TOP_INDENT
     } else {
@@ -151,9 +163,8 @@ fn symbol_lines(symbol: &Symbol, links: Option<&Links>) -> Vec<String> {
     } else {
         format!(":{}", symbol.line)
     };
-    let width = SIGNATURE_WIDTH - indent;
     let head = format!(
-        "{:indent$}{:<width$}  {range}  {}",
+        "{:indent$}{}  {range}  {}",
         "", symbol.signature, symbol.doc
     );
     let pad = " ".repeat(indent + DETAIL_INDENT);
@@ -167,7 +178,8 @@ fn symbol_lines(symbol: &Symbol, links: Option<&Links>) -> Vec<String> {
         details.push(format!("writes  {}", tables_line(&links.writes)));
     }
     if !links.uses.is_empty() {
-        details.push(format!("uses    {}", some_of(&links.uses, MAX_USES_SHOWN)));
+        let uses = local_names(&links.uses, file);
+        details.push(format!("uses    {}", some_of(&uses, MAX_USES_SHOWN)));
     }
     if !symbol.unresolved.is_empty() {
         details.push(format!(
@@ -176,7 +188,7 @@ fn symbol_lines(symbol: &Symbol, links: Option<&Links>) -> Vec<String> {
         ));
     }
     if !links.users.is_empty() {
-        let mut users = links.users.clone();
+        let mut users = local_names(&links.users, file);
         users.sort();
         users.dedup();
         details.push(format!(
@@ -196,7 +208,7 @@ fn file_outline(store: &mut Store, repo: &str, title: &str, file: &str) -> Resul
     let links = links_of(store, repo, file)?;
     let body = symbols
         .iter()
-        .flat_map(|symbol| symbol_lines(symbol, links.get(&symbol.uid)));
+        .flat_map(|symbol| symbol_lines(symbol, links.get(&symbol.uid), file));
     let lines: Vec<String> = [title.to_string()].into_iter().chain(body).collect();
     if symbols.is_empty() {
         return Ok([lines, vec!["  (심볼 없음)".to_string()]].concat());
@@ -205,7 +217,20 @@ fn file_outline(store: &mut Store, repo: &str, title: &str, file: &str) -> Resul
 }
 
 /// 폴더 아래 파일마다 한 줄: `경로  — 최상위 심볼 이름들`. 파일이 없으면 빈 목록.
-fn folder_outline(store: &mut Store, repo: &str, folder: &str) -> Result<Vec<String>> {
+/// 폴더 보기의 최상위 심볼 하나.
+struct TopSymbol {
+    name: String,
+    /// `시그니처  :줄 범위  설명`
+    shown: String,
+    exported: bool,
+}
+
+/// 폴더 안 파일들과 그 최상위 심볼.
+fn folder_symbols(
+    store: &mut Store,
+    repo: &str,
+    folder: &str,
+) -> Result<Vec<(String, Vec<TopSymbol>)>> {
     let prefix = match folder.trim_matches('/') {
         "" | "." => String::new(),
         folder => format!("{folder}/"),
@@ -215,48 +240,119 @@ fn folder_outline(store: &mut Store, repo: &str, folder: &str) -> Result<Vec<Str
         params([("repo", s(repo))]),
     )?;
     let top_level = store.run(
-        "MATCH (n:Symbol {repo: $repo}) WHERE n.parent = '' RETURN n.file, n.name ORDER BY n.line",
+        "MATCH (n:Symbol {repo: $repo}) WHERE n.parent = '' \
+         RETURN n.file, n.name, n.signature, n.line, n.end_line, n.doc, n.exported \
+         ORDER BY n.line",
         params([("repo", s(repo))]),
     )?;
-    let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut symbols: BTreeMap<String, Vec<TopSymbol>> = BTreeMap::new();
     for row in &top_level {
-        let symbol = local_name(&text(&row[1])).to_string();
-        names.entry(text(&row[0])).or_default().push(symbol);
+        let (line, end_line) = (int(&row[3]), int(&row[4]));
+        let range = match end_line > line {
+            true => format!(":{line}-{end_line}"),
+            false => format!(":{line}"),
+        };
+        let shown = format!("{}  {range}  {}", text(&row[2]), text(&row[5]));
+        symbols.entry(text(&row[0])).or_default().push(TopSymbol {
+            name: local_name(&text(&row[1])).to_string(),
+            shown: shown.trim_end().to_string(),
+            exported: flag(&row[6]),
+        });
     }
     Ok(files
         .iter()
         .map(|row| text(&row[0]))
         .filter(|file| file.starts_with(&prefix))
-        .map(|file| match names.get(&file) {
-            Some(found) => {
-                let more = if found.len() > MAX_NAMES_SHOWN {
-                    ", …"
-                } else {
-                    ""
-                };
-                let shown: Vec<&str> = found
-                    .iter()
-                    .take(MAX_NAMES_SHOWN)
-                    .map(String::as_str)
-                    .collect();
-                format!("  {file}  — {}{more}", shown.join(", "))
-            }
-            None => format!("  {file}"),
+        .map(|file| {
+            let found = symbols.remove(&file).unwrap_or_default();
+            (file, found)
         })
         .collect())
 }
 
-fn cut(lines: Vec<String>) -> String {
+/// 파일마다 최상위 심볼의 시그니처를 적는다(내보낸 것 먼저). 파일이 많아 파일당 몫이
+/// `MIN_FOLDER_SYMBOLS` 보다 작아지면 이름만 적는다.
+fn folder_outline(store: &mut Store, repo: &str, folder: &str) -> Result<Vec<String>> {
+    let files = folder_symbols(store, repo, folder)?;
+    let share = MAX_FOLDER_LINES.saturating_sub(files.len()) / files.len().max(1);
+    if share < MIN_FOLDER_SYMBOLS {
+        return Ok(files
+            .iter()
+            .map(|(file, symbols)| {
+                let names: Vec<String> = symbols.iter().map(|s| s.name.clone()).collect();
+                match names.is_empty() {
+                    true => format!("  {file}"),
+                    false => format!("  {file}  — {}", listed(&names, MAX_NAMES_SHOWN)),
+                }
+            })
+            .collect());
+    }
+    Ok(files
+        .iter()
+        .flat_map(|(file, symbols)| {
+            let (public, private): (Vec<&TopSymbol>, Vec<&TopSymbol>) =
+                symbols.iter().partition(|symbol| symbol.exported);
+            let shown = public.into_iter().chain(private).take(share);
+            let more = symbols.len().saturating_sub(share);
+            [format!("  {file}")]
+                .into_iter()
+                .chain(shown.map(|symbol| format!("    {}", symbol.shown)))
+                .chain((more > 0).then(|| format!("    … 외 {more}개 (이 파일을 outline)")))
+                .collect::<Vec<String>>()
+        })
+        .collect())
+}
+
+/// 파일의 수정 시각(유닉스 초). 알 수 없으면 `None`.
+fn modified_at(file: &Path) -> Option<i64> {
+    let modified = std::fs::metadata(file).ok()?.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_secs() as i64)
+}
+
+/// 이 파일에 붙은 기록. 이전 작업에서 알아낸 것을 다시 읽지 않게 구조와 함께 준다.
+// shortcut: 낡음은 파일 수정 시각으로만 본다(체크아웃만 해도 낡았다고 뜬다),
+// 틀린 경고가 거슬리면 기록할 때 심볼 본문의 해시를 함께 저장한다
+fn note_lines(notes: &[crate::notes::NoteView], file: &Path) -> String {
+    if notes.is_empty() {
+        return String::new();
+    }
+    let modified = modified_at(file);
+    let lines: String = notes
+        .iter()
+        .map(|note| {
+            let is_stale = modified.is_some_and(|at| at > note.created_at);
+            let stale = if is_stale { STALE_NOTE } else { "" };
+            format!(
+                "  [{}] {} ({}, {}){stale}\n",
+                note.kind,
+                note.text,
+                note.id,
+                note.targets.join(", ")
+            )
+        })
+        .collect();
+    format!("기록\n{lines}")
+}
+
+/// 앞의 `max` 개만. 더 있으면 `…` 를 붙인다.
+fn listed(names: &[String], max: usize) -> String {
+    let more = if names.len() > max { ", …" } else { "" };
+    let shown: Vec<&str> = names.iter().take(max).map(String::as_str).collect();
+    format!("{}{more}", shown.join(", "))
+}
+
+fn cut(lines: Vec<String>, max: usize) -> String {
     let total = lines.len();
-    let mut shown: Vec<String> = lines.into_iter().take(MAX_OUTLINE_LINES).collect();
-    if total > MAX_OUTLINE_LINES {
-        shown.push(format!("… 외 {}개", total - MAX_OUTLINE_LINES));
+    let mut shown: Vec<String> = lines.into_iter().take(max).collect();
+    if total > max {
+        shown.push(format!("… 외 {}개", total - max));
     }
     shown.join("\n") + "\n"
 }
 
 fn titled(title: String, body: Vec<String>) -> String {
-    cut([vec![title], body].concat())
+    cut([vec![title], body].concat(), MAX_FOLDER_LINES)
 }
 
 /// `raw` 는 파일, 폴더(레포 이름으로 시작하거나 `cwd` 기준), `repo:<이름>`.
@@ -271,12 +367,12 @@ pub fn outline(store: &mut Store, app: &AppRef, cwd: &Path, raw: &str) -> Result
     }
     if let Some(Target::File { repo, path }) = file_target(store, app, cwd, raw)? {
         let title = format!("{repo}/{path}");
-        return Ok(cut(file_outline(
-            store,
-            &repo_path(app, &repo),
-            &title,
-            &path,
-        )?));
+        let root = repo_path(app, &repo);
+        let lines = file_outline(store, &root, &title, &path)?;
+        let file = Path::new(&root).join(&path);
+        let notes = crate::notes::notes_in_file(store, app, &Target::File { repo, path })?;
+        let noted = note_lines(&notes, &file);
+        return Ok(cut(lines, MAX_OUTLINE_LINES) + &noted);
     }
     let whole_repo = app
         .repos

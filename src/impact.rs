@@ -56,6 +56,8 @@ pub struct Hit {
     pub basis: Basis,
     /// 심볼이면 그 종류(`method`, `component` …), 아니면 빈 문자열.
     pub symbol_kind: String,
+    /// 대상에서 여기까지 건넌 "사용" 관계의 수. 엔드포인트·API 호출을 잇는 관계는 세지 않는다.
+    pub hops: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,6 +364,7 @@ pub(crate) fn found_of(row: &[Value], repo_names: &BTreeMap<String, String>) -> 
             via: String::new(),
             basis: Basis::Linked,
             symbol_kind: text(&row[7]),
+            hops: 0,
         },
     }
 }
@@ -451,8 +454,10 @@ fn column_unknown_users(
         .collect())
 }
 
-/// 지금까지 닿은 노드의 (확신 낮음, 컬럼 미상).
-type Reached = BTreeMap<String, (bool, bool)>;
+/// 지금까지 닿은 노드의 (확신 낮음, 컬럼 미상, 건넌 사용 관계 수).
+type Reached = BTreeMap<String, (bool, bool, u32)>;
+/// 같은 것의 다른 면을 잇는 관계(핸들러 ↔ 엔드포인트 ↔ API 호출 ↔ 호출하는 함수). 단계로 세지 않는다.
+const FREE_RELATIONS: [&str; 5] = ["HANDLED_BY", "HANDLED_IN", "CALLS", "MAKES", "DECLARED_IN"];
 
 struct Walk {
     hits: Vec<Hit>,
@@ -467,7 +472,10 @@ fn walk(
     extra_first: Vec<Step>,
     supplements: Option<&Supplements>,
 ) -> Result<Walk> {
-    let mut reached: Reached = start.iter().map(|u| (u.clone(), (false, false))).collect();
+    let mut reached: Reached = start
+        .iter()
+        .map(|u| (u.clone(), (false, false, 0)))
+        .collect();
     let mut result = Walk {
         hits: Vec::new(),
         akeys: Vec::new(),
@@ -479,7 +487,7 @@ fn walk(
         let mut steps = expand(store, &frontier, direction, repo_names)?;
         // 확실한 경로가 먼저 자리를 잡게 한다: 같은 노드에 두 경로로 닿으면 처음 것이 남는다.
         steps.sort_by_key(|step| {
-            let (low, unknown) = reached.get(&step.from).copied().unwrap_or_default();
+            let (low, unknown, _) = reached.get(&step.from).copied().unwrap_or_default();
             (unknown || step.edge_column_unknown, low || step.low)
         });
         steps.append(&mut extra);
@@ -489,10 +497,12 @@ fn walk(
             if reached.contains_key(&uid) {
                 continue;
             }
-            let (parent_low, parent_unknown) = reached.get(&step.from).copied().unwrap_or_default();
+            let (parent_low, parent_unknown, parent_hops) =
+                reached.get(&step.from).copied().unwrap_or_default();
             let low = parent_low || step.low;
             let unknown = parent_unknown || step.edge_column_unknown;
-            reached.insert(uid.clone(), (low, unknown));
+            let hops = parent_hops + u32::from(!FREE_RELATIONS.contains(&step.rel.as_str()));
+            reached.insert(uid.clone(), (low, unknown, hops));
             // 의존하는 파일·심볼은 그 사용처의 줄을, 파일은 함수도 보여 준다.
             let is_user = matches!(hit.label.as_str(), "File" | "Symbol");
             let is_use_site = direction == Direction::Dependents && is_user;
@@ -511,6 +521,7 @@ fn walk(
                 akey,
                 hit: Hit {
                     distance,
+                    hops,
                     line,
                     confidence: if low {
                         Confidence::Low
@@ -694,7 +705,7 @@ fn section(title: &str, hits: &[Hit], repo_order: &[String]) -> String {
     out
 }
 
-fn notes_section(notes: &[NoteView]) -> String {
+pub(crate) fn notes_section(notes: &[NoteView]) -> String {
     if notes.is_empty() {
         return "기록\n  (없음)\n".to_string();
     }
@@ -713,7 +724,7 @@ fn notes_section(notes: &[NoteView]) -> String {
     format!("기록\n{lines}")
 }
 
-fn coverage_section(coverage: &Coverage) -> String {
+pub(crate) fn coverage_section(coverage: &Coverage) -> String {
     let mut out = "범위\n".to_string();
     for name in &coverage.stale {
         out.push_str(&format!(
