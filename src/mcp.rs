@@ -168,7 +168,7 @@ impl Server {
     }
 
     #[tool(
-        description = "이름·경로 일부로 대상(파일, 함수·클래스 같은 심볼, 엔드포인트, 테이블·컬럼)을 찾는다. 결과의 target 을 impact 에 넘긴다."
+        description = "이름·경로 일부로 대상(파일, 함수·클래스 같은 심볼, 엔드포인트, 테이블·컬럼)을 찾는다. 결과의 target 을 impact 에 넘긴다. 이전 작업이 남긴 기록도 본문의 낱말로 찾는다(여러 낱말이면 모두 나오는 기록)."
     )]
     async fn search(
         &self,

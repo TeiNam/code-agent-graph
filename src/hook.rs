@@ -23,6 +23,10 @@ pub const PROMPT_REPLY_CHARS: usize = 6_000;
 const PROMPT_FILES: usize = 2;
 /// 파일 하나에서 미리 조회하는 심볼 수.
 const PROMPT_SYMBOLS: usize = 2;
+/// 프롬프트에 미리 붙이는 기록 수.
+const PROMPT_NOTES: usize = 5;
+/// 요청과 이만큼의 낱말이 겹치는 기록만 붙인다(하나만 겹치면 대개 우연이다).
+const PROMPT_NOTE_WORDS: usize = 2;
 /// 이보다 짧은 낱말은 심볼 이름으로 보지 않는다(`id`, `db` 같은 것이 걸린다).
 const PROMPT_NAME_MIN_CHARS: usize = 4;
 
@@ -190,16 +194,25 @@ pub fn prompt_context(home: &Path, cwd: &Path, prompt: &str) -> Option<String> {
         .copied()
         .filter(|word| word.len() >= PROMPT_NAME_MIN_CHARS && !word.contains(['/', '.']))
         .collect();
-    let found: Vec<String> = files
-        .iter()
-        .take(PROMPT_FILES)
-        .filter_map(|file| prompt_file(home, cwd, file, &names))
+    // 파일이 없는 요청에도 이전 작업의 기록은 닿아야 한다.
+    let noted = ops::notes_matching(home, cwd, prompt, PROMPT_NOTE_WORDS, PROMPT_NOTES)
+        .ok()
+        .flatten();
+    let found: Vec<String> = noted
+        .into_iter()
+        .chain(
+            files
+                .iter()
+                .take(PROMPT_FILES)
+                .filter_map(|file| prompt_file(home, cwd, file, &names)),
+        )
         .collect();
     if found.is_empty() {
         return None;
     }
     let head = "real-graph 가 이 요청에 나온 대상을 미리 조회했다. 아래에 답이 있으면 같은 것을 \
-                도구로 다시 찾지 않는다(outline·impact·Grep·Read). 여기에 없는 것만 더 조회한다.";
+                도구로 다시 찾지 않는다(outline·impact·Grep·Read). 여기에 없는 것만 더 조회한다. \
+                \"기록\" 은 이전 작업이 코드를 읽고 남긴 것이다. 기록에 답이 있으면 그 코드를 다시 읽지 않는다.";
     Some(capped_at(
         format!("{head}\n\n{}", found.join("\n")),
         PROMPT_REPLY_CHARS,

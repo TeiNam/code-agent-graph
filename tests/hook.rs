@@ -197,3 +197,34 @@ fn prompt_naming_a_symbol_of_the_file_gets_its_callers_instead() {
     assert!(reply.contains("AuthService.get_me"), "{reply}");
     assert!(reply.contains("me = self.auth.get_me(user_id)"), "{reply}");
 }
+
+#[test]
+fn prompt_without_a_file_gets_the_notes_that_match_its_words() {
+    let dir = common::fixture();
+    let (home, root, _) = indexed_with_a_big_file(&dir);
+    let target = ["be/services/auth_service.py".to_string()];
+    ops::note(
+        &home,
+        &root,
+        None,
+        &target,
+        "로그인 흐름: 화면이 토큰을 받아 AuthService 가 세션을 만든다. 토큰 만료는 여기서만 검사한다.",
+        "summary",
+    )
+    .unwrap();
+    let asked = prompt_payload(
+        &root,
+        "로그인할 때 토큰이 어떻게 검사되는지 흐름을 설명해줘",
+    );
+    let reply = hook::respond(&home, "prompt", &asked);
+    assert!(reply.contains("토큰 만료는 여기서만 검사한다"), "{reply}");
+    assert!(reply.contains("services/auth_service.py"), "{reply}");
+    // 겹치는 낱말이 없거나 하나뿐이면 넣지 않는다.
+    for quiet in ["결제 화면의 색을 바꿔줘", "흐름을 알려줘"] {
+        assert_eq!(
+            hook::respond(&home, "prompt", &prompt_payload(&root, quiet)),
+            "",
+            "{quiet}"
+        );
+    }
+}

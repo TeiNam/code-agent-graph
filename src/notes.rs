@@ -224,8 +224,13 @@ pub fn notes_for(store: &mut Store, akeys: &[String]) -> Result<Vec<NoteView>> {
          ORDER BY n.created_at, n.id, t.key",
         params([("keys", strings(akeys))]),
     )?;
+    Ok(views(&rows))
+}
+
+/// `(id, kind, text, created_at, 안정 키)` 행들을 기록으로 묶는다(같은 기록의 행은 이어져 있어야 한다).
+pub(crate) fn views(rows: &[Vec<Value>]) -> Vec<NoteView> {
     let mut notes: Vec<NoteView> = Vec::new();
-    for row in &rows {
+    for row in rows {
         let id = text(&row[0]);
         let target = key_label(&text(&row[4]));
         match notes.last_mut().filter(|note| note.id == id) {
@@ -239,7 +244,7 @@ pub fn notes_for(store: &mut Store, akeys: &[String]) -> Result<Vec<NoteView>> {
             }),
         }
     }
-    Ok(notes)
+    notes
 }
 
 /// 컬럼의 안정 키면 그 컬럼이 속한 테이블의 안정 키. 테이블에 붙인 기록은 컬럼을 볼 때도 나와야 한다.
