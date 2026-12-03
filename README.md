@@ -155,7 +155,7 @@ real-graph/src/hook.rs::cwd_of  :65-68
 | `real-graph add --app <name> <path>...` | Groups repositories that live in different folders into one app |
 | `real-graph index` | Re-indexes the app. Queries do this on their own when files changed |
 | `real-graph impact <target>` | Direct dependents with the calling line of code, indirect dependents as counts per file, and what the target uses |
-| `real-graph impact --full <target>` | Every dependent at every distance, one per line |
+| `real-graph impact --full <target>` | The same layout without the caps: every name-only match, every file reached indirectly with its count, everything the target uses |
 | `real-graph source <file::symbol>...` | The body of each symbol with line numbers (at most 300 lines each) |
 | `real-graph outline <file\|folder\|repo:name>` | File: each symbol's signature, line range, tables, callers and callees. Folder or repository: the exported signatures of each file, falling back to names when the folder is large |
 | `real-graph search <text>` | Finds files, symbols, endpoints, tables and columns by part of a name or path |
@@ -173,7 +173,7 @@ The app is chosen from the folder you run the command in. Pass `--app <name>` to
 |---|---|
 | `outline` | Before opening a file. Read only the line range it needs afterwards |
 | `source` | To read one function or class instead of the file. Takes several targets at once |
-| `impact` | To find who uses something, and before changing a function, endpoint, request or response model, schema or SQL. `full: true` lists everything |
+| `impact` | To find who uses something, and before changing a function, endpoint, request or response model, schema or SQL. `full: true` is only for the full list of indirectly reached files and name-only matches; direct callers are already complete without it |
 | `search` | When the exact target name is not known. The result's target goes straight into `impact` |
 | `note` | After reading code: what a file or function does (`summary`), and rules, pitfalls and review comments that are not in the code |
 | `forget` | When a note is wrong or stale |
@@ -209,7 +209,6 @@ A symbol target gives a narrower answer than its file.
 | `직접 의존 N곳 (고치면 함께 확인)` | Places that use the target directly. `:15 name \| code` is the line, the symbol there, and the code on that line |
 | `간접 의존 N곳` | Places that reach the target through others, as counts per repository and file |
 | `이 대상이 쓰는 것` | What the target itself uses |
-| `따라 확인할 곳`, `이 대상이 의존하는 곳` | The same two directions in `--full` output, one dependent per line |
 | `기록` | Notes attached to the target, or to the file and its symbols |
 | `기록 뒤 파일이 바뀜` | The file changed after the note was written. Check the note and `forget` it if it is wrong |
 | `uses` / `used by N곳` | Confirmed links out of and into a symbol |

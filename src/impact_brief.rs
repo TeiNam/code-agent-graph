@@ -173,9 +173,9 @@ fn repo_position(report: &ImpactReport, hit: &Hit) -> usize {
         .unwrap_or(repos.len())
 }
 
-/// 간접 의존: 레포별 개수와 파일 이름, 닿은 엔드포인트.
-fn indirect(hits: &[&Hit]) -> String {
-    let mut by_repo: BTreeMap<&str, (usize, BTreeSet<&str>)> = BTreeMap::new();
+/// 간접 의존: 레포별 개수와 파일 이름, 닿은 엔드포인트. `full` 이면 파일마다 한 줄에 개수를 적는다.
+fn indirect(hits: &[&Hit], full: bool) -> String {
+    let mut by_repo: BTreeMap<&str, (usize, BTreeMap<&str, usize>)> = BTreeMap::new();
     let mut endpoints = BTreeSet::new();
     for hit in hits {
         if hit.label == "Endpoint" {
@@ -184,12 +184,19 @@ fn indirect(hits: &[&Hit]) -> String {
         if is_code(hit) {
             let entry = by_repo.entry(&hit.repo).or_default();
             entry.0 += 1;
-            entry.1.insert(file_of(hit));
+            *entry.1.entry(file_of(hit)).or_default() += 1;
         }
     }
     let mut out = String::new();
     for (repo, (count, files)) in by_repo {
-        let shown: Vec<&str> = files.iter().take(INDIRECT_FILES_SHOWN).copied().collect();
+        if full {
+            out.push_str(&format!("  {repo} {count}곳\n"));
+            for (file, hits) in &files {
+                out.push_str(&format!("    {file} ({hits}곳)\n"));
+            }
+            continue;
+        }
+        let shown: Vec<&str> = files.keys().take(INDIRECT_FILES_SHOWN).copied().collect();
         let rest = match files.len() - shown.len() {
             0 => String::new(),
             more => format!(" 외 파일 {more}개"),
@@ -203,7 +210,11 @@ fn indirect(hits: &[&Hit]) -> String {
     out
 }
 
-fn dependents(report: &ImpactReport, roots: &Roots) -> String {
+fn dependents(report: &ImpactReport, roots: &Roots, full: bool) -> String {
+    let (direct_shown, name_only_shown) = match full {
+        true => (usize::MAX, usize::MAX),
+        false => (DIRECT_SHOWN, NAME_ONLY_SHOWN),
+    };
     let (near, far): (Vec<&Hit>, Vec<&Hit>) = report
         .dependents
         .iter()
@@ -213,8 +224,8 @@ fn dependents(report: &ImpactReport, roots: &Roots) -> String {
         .partition(|hit| hit.basis == Basis::NameOnly);
     let shown: Vec<&Hit> = linked
         .iter()
-        .take(DIRECT_SHOWN)
-        .chain(by_name.iter().take(NAME_ONLY_SHOWN))
+        .take(direct_shown)
+        .chain(by_name.iter().take(name_only_shown))
         .copied()
         .collect();
     let mut out = format!("직접 의존 {}곳 (고치면 함께 확인)\n", linked.len());
@@ -222,24 +233,28 @@ fn dependents(report: &ImpactReport, roots: &Roots) -> String {
         true => "  (없음)\n".to_string(),
         false => direct(&shown, report, roots),
     });
-    if linked.len() > DIRECT_SHOWN {
-        out.push_str(&format!("  … 외 {}곳\n", linked.len() - DIRECT_SHOWN));
+    if linked.len() > direct_shown {
+        out.push_str(&format!("  … 외 {}곳\n", linked.len() - direct_shown));
     }
-    if by_name.len() > NAME_ONLY_SHOWN {
-        let more = by_name.len() - NAME_ONLY_SHOWN;
+    if by_name.len() > name_only_shown {
+        let more = by_name.len() - name_only_shown;
         out.push_str(&format!("  … 이름만 일치 {more}곳 더\n"));
     }
     if !far.is_empty() {
-        out.push_str(&format!("\n간접 의존 {}곳\n{}", far.len(), indirect(&far)));
+        out.push_str(&format!(
+            "\n간접 의존 {}곳\n{}",
+            far.len(),
+            indirect(&far, full)
+        ));
     }
     out
 }
 
-fn dependencies(report: &ImpactReport) -> String {
+fn dependencies(report: &ImpactReport, full: bool) -> String {
     let near: Vec<&Hit> = report
         .dependencies
         .iter()
-        .filter(|hit| hit.hops <= DIRECT_HOPS)
+        .filter(|hit| full || hit.hops <= DIRECT_HOPS)
         .collect();
     if near.is_empty() {
         return "이 대상이 쓰는 것\n  (없음)\n".to_string();
@@ -259,17 +274,38 @@ fn dependencies(report: &ImpactReport) -> String {
     out
 }
 
+/// 줄인 것이 있나: 간접 의존, 보여 주지 않은 직접 의존·이름만 일치.
+fn is_cut(report: &ImpactReport) -> bool {
+    let near = |hit: &&Hit| hit.hops <= DIRECT_HOPS;
+    let by_name = |hit: &&Hit| hit.basis == Basis::NameOnly;
+    let direct = report.dependents.iter().filter(near);
+    report.dependents.iter().any(|hit| !near(&hit))
+        || report.dependencies.iter().any(|hit| !near(&hit))
+        || direct.clone().filter(by_name).count() > NAME_ONLY_SHOWN
+        || direct.filter(|hit| !by_name(hit)).count() > DIRECT_SHOWN
+}
+
+/// 기본 출력: 직접 의존은 (`DIRECT_SHOWN` 곳까지) 전부, 나머지는 요약.
 pub fn render(report: &ImpactReport, roots: &Roots) -> String {
-    let is_cut = report.dependents.iter().any(|hit| hit.hops > DIRECT_HOPS)
-        || report.dependencies.iter().any(|hit| hit.hops > DIRECT_HOPS);
-    let hint = match is_cut {
-        true => "\n간접 의존과 이름만 일치 전부는 full 로 본다.\n",
+    rendered(report, roots, false)
+}
+
+/// 줄이지 않은 출력: 직접 의존과 이름만 일치 전부, 간접 의존은 파일마다 개수.
+pub fn render_full(report: &ImpactReport, roots: &Roots) -> String {
+    rendered(report, roots, true)
+}
+
+fn rendered(report: &ImpactReport, roots: &Roots, full: bool) -> String {
+    let hint = match !full && is_cut(report) {
+        true => {
+            "\n위 직접 의존이 전부다. 간접 의존의 파일 전체와 이름만 일치 전부만 full 로 본다.\n"
+        }
         false => "",
     };
     [
         format!("대상: {}\n", report.target),
-        dependents(report, roots),
-        dependencies(report),
+        dependents(report, roots, full),
+        dependencies(report, full),
         notes_section(&report.notes),
         format!("{}{hint}", coverage_section(&report.coverage)),
     ]

@@ -19,7 +19,7 @@ pub struct Server {
 pub struct ImpactArgs {
     /// 파일 경로, `파일::심볼`, `GET /api/v2/…` 형태의 엔드포인트, `table`, `table.column`, `repo:<이름>`, `app`
     pub target: String,
-    /// true 면 간접 의존(호출자의 호출자 …)과 이름만 일치를 전부 보여 준다. 기본은 직접 의존만
+    /// 기본 출력이 직접 의존(부르는 곳)을 이미 전부 준다. 호출처를 모두 찾을 때도 필요 없다. true 는 간접 의존(호출자의 호출자 …)이 닿는 파일 전체와 이름만 일치 전부가 필요할 때만 준다
     pub full: Option<bool>,
     /// 현재 폴더가 속한 앱이 아닌 다른 앱을 볼 때의 앱 이름
     pub app: Option<String>,

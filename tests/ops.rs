@@ -159,9 +159,14 @@ fn impact_is_brief_by_default_and_shows_the_calling_line() {
     assert!(out.contains("src/pages/Badge.tsx"), "{out}");
     let repeated = "USES → services/auth_service.py::AuthService.get_me";
     assert!(!out.contains(repeated), "{out}");
+    // full 도 같은 묶음 형식이다: 대상 경로를 줄마다 되풀이하지 않는다.
     let full = ops::impact_full(&home, &root, None, GET_ME).unwrap();
-    assert!(full.contains(repeated), "{full}");
-    assert!(out.len() < full.len(), "{} >= {}", out.len(), full.len());
+    assert!(!full.contains(repeated), "{full}");
+    assert!(
+        full.contains(":15 ReportService.build  | me = self.auth.get_me(user_id)"),
+        "{full}"
+    );
+    assert!(!full.contains("full 로 본다"), "{full}");
 }
 
 #[test]
