@@ -60,3 +60,26 @@ fn explore_of_an_endpoint_brings_its_handler_and_the_frontend_code_that_calls_it
     assert!(shown.contains("async def get_me():"), "{shown}");
     assert!(shown.contains("client.get('/auth/me')"), "{shown}");
 }
+
+#[test]
+fn explore_of_a_folder_spreads_its_budget_over_the_files_in_it() {
+    let dir = common::fixture();
+    let (home, root) = indexed(&dir);
+    // 좁은 한도에서도 한 파일이 다 차지하지 않고 폴더의 여러 파일이 나온다.
+    let shown = ops::explore_named(&home, &root, "be/services 폴더에 무엇이 있나", 3_000)
+        .unwrap()
+        .expect("폴더를 말하면 돌려줘야 한다");
+    let files = ["auth_service.py", "report_service.py", "word_service.py"];
+    let seen = files.iter().filter(|file| shown.contains(*file)).count();
+    assert!(seen >= 2, "{shown}");
+    assert!(!shown.contains("routes/v2"), "{shown}");
+}
+
+#[test]
+fn explore_lists_tables_and_columns_when_the_question_is_about_the_schema() {
+    let dir = common::fixture();
+    let (home, root) = indexed(&dir);
+    let shown = ops::explore(&home, &root, None, "DB 테이블 스키마가 어떻게 되어 있나").unwrap();
+    assert!(shown.contains("테이블 "), "{shown}");
+    assert!(shown.contains("nickname"), "{shown}");
+}
