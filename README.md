@@ -1,6 +1,7 @@
 # real-graph
 
 ![Rust](https://img.shields.io/badge/Rust-1.99-orange.svg)
+![License](https://img.shields.io/badge/License-MIT-green.svg)
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/teinam)
 
@@ -55,6 +56,8 @@ cargo install --git https://github.com/TeiNam/code-agent-real-graph   # from Git
 cargo install --path .                                            # from a clone
 real-graph --version
 ```
+
+`cargo install` puts the binary in `~/.cargo/bin`. If that folder is not on your `PATH`, add it or link the binary into one that is.
 
 ### Claude Code plugin
 
@@ -226,7 +229,7 @@ A symbol target gives a narrower answer than its file.
 | FastAPI | Endpoints with `APIRouter` and `include_router` prefixes joined, and their handlers |
 | TypeScript, JavaScript, React (`*.ts`, `*.tsx`, `*.js`, `*.jsx`, `*.mjs`, `*.cjs`) | Functions, classes, methods, interfaces, types, enums, exported constants, components, hooks; JSX and type annotations count as uses |
 | Node.js CommonJS | `require('./a')` as a module, destructured, or `.name`; `module.exports = { … }`, `module.exports = X`, `exports.f = …`, `module.exports = require(…)` |
-| axios, fetch | API calls with `baseURL`, paired with backend endpoints |
+| axios, fetch | API calls with `baseURL`, paired with backend endpoints. An object of HTTP methods over a fetch wrapper in the same file (`const api = { get: (path) => request(path) }`) counts as a client |
 | Rust (`*.rs`) | Functions, structs, enums, traits, `impl` methods, type aliases, `const` and `static`; `use` and `mod` paths, sibling crates in the same repository, `impl Trait for` as inheritance, calls inside macro arguments |
 | MySQL (`*.sql`, SQL strings in Python and Rust) | Tables and columns, and which symbol reads or writes them; helper calls such as `db.select("table", …)` |
 
@@ -284,3 +287,7 @@ Layout:
 | `docs/acceptance/` | Measured results on real repositories (Korean) |
 
 Symbol extraction rules follow [codegraph](https://github.com/colbymchenry/codegraph) (MIT); see `NOTICE`. No code was copied.
+
+## License
+
+[MIT](LICENSE)

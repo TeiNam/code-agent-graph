@@ -1,6 +1,7 @@
 # real-graph
 
 ![Rust](https://img.shields.io/badge/Rust-1.99-orange.svg)
+![License](https://img.shields.io/badge/License-MIT-green.svg)
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/teinam)
 
@@ -53,6 +54,8 @@ cargo install --git https://github.com/TeiNam/code-agent-real-graph   # GitHub �
 cargo install --path .                                            # 받아 둔 폴더에서
 real-graph --version
 ```
+
+`cargo install` 은 바이너리를 `~/.cargo/bin` 에 둔다. 이 폴더가 `PATH` 에 없으면 추가하거나, `PATH` 에 있는 폴더로 링크를 건다.
 
 ### Claude Code 플러그인
 
@@ -224,7 +227,7 @@ real-graph/src/hook.rs::cwd_of  :65-68
 | FastAPI | `APIRouter`·`include_router` 접두를 이어 붙인 엔드포인트와 핸들러 |
 | TypeScript·JavaScript·React (`*.ts`, `*.tsx`, `*.js`, `*.jsx`, `*.mjs`, `*.cjs`) | 함수, 클래스, 메서드, 인터페이스, 타입, enum, 내보낸 상수, 컴포넌트, 훅. JSX 와 타입 표기도 사용으로 본다 |
 | Node.js CommonJS | `require('./a')`(모듈·구조 분해·`.이름`), `module.exports = { … }`, `module.exports = X`, `exports.f = …`, `module.exports = require(…)` |
-| axios·fetch | `baseURL` 을 붙인 API 호출, 백엔드 엔드포인트와 짝지음 |
+| axios·fetch | `baseURL` 을 붙인 API 호출, 백엔드 엔드포인트와 짝지음. 같은 파일의 fetch 래퍼 위에 HTTP 메서드를 모은 객체(`const api = { get: (path) => request(path) }`)도 클라이언트로 본다 |
 | Rust (`*.rs`) | 함수, struct, enum, trait, `impl` 메서드, 타입 별칭, `const`·`static`. `use`·`mod` 경로, 같은 레포의 다른 크레이트, `impl Trait for`(상속), 매크로 인자 안의 호출 |
 | MySQL (`*.sql`, Python·Rust 안의 SQL 문자열) | 테이블·컬럼, 어느 심볼이 읽고 쓰는지. `db.select("table", …)` 같은 헬퍼 호출 |
 
@@ -280,3 +283,7 @@ claude plugin validate .
 | `docs/acceptance/` | 실제 레포에서 잰 결과 |
 
 심볼 추출 규칙은 [codegraph](https://github.com/colbymchenry/codegraph)(MIT)를 참조했다(`NOTICE`). 코드는 옮기지 않았다.
+
+## 라이선스
+
+[MIT](LICENSE)
