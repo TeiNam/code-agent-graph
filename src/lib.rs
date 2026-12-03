@@ -8,6 +8,7 @@ mod impact_text;
 pub mod index;
 pub mod mcp;
 pub mod model;
+mod note_search;
 pub mod notes;
 pub mod ops;
 pub mod outline;

@@ -4,8 +4,9 @@
 // shortcut: 조회마다 스토어를 다시 연다(스냅샷 로드 + WAL 재생). 여는 시간이 문제가
 // 되면 MCP 서버가 OpenMode::Follow 핸들을 계속 쥐도록 바꾼다.
 
-use crate::impact::{self, Target};
+use crate::impact::{self, notes_section, Target};
 use crate::index::{self, IndexSummary};
+use crate::note_search;
 use crate::notes::{self, NoteKind};
 use crate::registry::{self, AppRef, AppSpec};
 use crate::store::{Busy, Store, LOCK_TIMEOUT};
@@ -16,6 +17,8 @@ use std::time::Duration;
 /// 조회 중 재인덱싱이 쓰기 잠금을 기다리는 한도.
 pub const REFRESH_WAIT: Duration = Duration::from_secs(2);
 
+/// `search` 가 보여 주는 기록 수.
+const SEARCH_NOTES: usize = 10;
 const NOT_REGISTERED: &str =
     "이 폴더는 등록된 앱이 아닙니다. 앱 루트에서 `real-graph add .` 를 실행하세요.";
 
@@ -206,7 +209,32 @@ pub fn symbols_named(home: &Path, cwd: &Path, file: &str, short: &str) -> Result
 pub fn search(home: &Path, cwd: &Path, app: Option<&str>, query: &str) -> Result<String> {
     let mut fresh = fresh(home, cwd, app)?;
     let hits = notes::search(&mut fresh.store, &fresh.app, query)?;
-    Ok(stale_warning(&fresh.stale) + &notes::render_search(&hits))
+    let noted = note_search::matching(
+        &mut fresh.store,
+        &fresh.app,
+        query,
+        usize::MAX,
+        SEARCH_NOTES,
+    )?;
+    let found = match (hits.is_empty(), noted.is_empty()) {
+        (_, true) => notes::render_search(&hits),
+        (true, false) => notes_section(&noted),
+        (false, false) => notes::render_search(&hits) + "\n" + &notes_section(&noted),
+    };
+    Ok(stale_warning(&fresh.stale) + &found)
+}
+
+/// 요청의 낱말이 `min_words` 개 이상 맞는 기록(프롬프트 훅이 미리 넣는다). 없으면 `None`.
+pub fn notes_matching(
+    home: &Path,
+    cwd: &Path,
+    prompt: &str,
+    min_words: usize,
+    limit: usize,
+) -> Result<Option<String>> {
+    let mut fresh = fresh(home, cwd, None)?;
+    let noted = note_search::matching(&mut fresh.store, &fresh.app, prompt, min_words, limit)?;
+    Ok((!noted.is_empty()).then(|| notes_section(&noted)))
 }
 
 pub fn status(home: &Path, cwd: &Path, app: Option<&str>) -> Result<String> {

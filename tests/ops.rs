@@ -255,3 +255,24 @@ fn impact_and_outline_take_several_targets_at_once() {
         "{both}"
     );
 }
+
+#[test]
+fn search_finds_notes_by_the_words_in_their_text() {
+    let dir = common::fixture();
+    let (home, root) = (dir.path().join("home"), common::app_root(&dir));
+    ops::add(&home, &root).unwrap();
+    let target = ["be/services/auth_service.py".to_string()];
+    ops::note(
+        &home,
+        &root,
+        None,
+        &target,
+        "집필 요청은 화면에서 서비스로 가고 LLM 호출은 여기서만 한다",
+        "summary",
+    )
+    .unwrap();
+    let found = ops::search(&home, &root, None, "집필 LLM").unwrap();
+    assert!(found.contains("LLM 호출은 여기서만 한다"), "{found}");
+    let missed = ops::search(&home, &root, None, "nosuchthing").unwrap();
+    assert!(missed.contains("일치하는 대상이 없습니다"), "{missed}");
+}
