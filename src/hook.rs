@@ -25,6 +25,9 @@ const PROMPT_EXPLORE_CHARS: usize = 8_000;
 /// 다시 읽히므로(측정: 50턴 넘는 작업에서 탐색으로 아낀 것을 상쇄) 질문보다 작게 둔다.
 pub const PROMPT_EDIT_REPLY_CHARS: usize = 4_000;
 const PROMPT_EDIT_EXPLORE_CHARS: usize = 3_000;
+const PROMPT_CUT_HEAD: &str = "real-graph 가 이 요청에 나온 대상을 미리 조회했다. 아래는 길어서 일부만 실었다. \
+이 목록이 전부가 아니다. 고치거나 답하기 전에 real-graph 의 impact(호출처·사용처 전체)나 explore 로 \
+나머지를 확인한다. 아래에 이미 나온 것만 다시 찾지 않으면 된다.";
 /// 고치라는 요청에 나오는 말. 명령형만 둬서 `고치지 마`·`수정하지 마` 는 걸리지 않는다.
 const EDIT_WORDS_KO: [&str; 16] = [
     "추가해",
@@ -277,10 +280,13 @@ pub fn prompt_context(home: &Path, cwd: &Path, prompt: &str) -> Option<String> {
                 도구로 다시 찾지 않는다(outline·impact·Grep·Read). 여기에 없는 것만 더 조회한다. \
                 \"기록\" 은 이전 작업이 코드를 읽고 남긴 것이다. 기록에 답이 있으면 그 코드를 다시 읽지 않는다. \
                 꼭 확인해야 하면 기록에 적힌 줄 범위만 Read 의 offset/limit 로 읽는다.";
-    Some(capped_at(
-        format!("{head}\n\n{}", found.join("\n")),
-        reply_chars,
-    ))
+    let body = found.join("\n");
+    // 잘린 목록을 전부로 믿으면 고칠 곳을 놓친다(측정에서 생성 지점 9개 파일을 빠뜨렸다).
+    let head = match head.chars().count() + body.chars().count() + 2 > reply_chars {
+        true => PROMPT_CUT_HEAD,
+        false => head,
+    };
+    Some(capped_at(format!("{head}\n\n{body}"), reply_chars))
 }
 
 fn capped(text: String) -> String {

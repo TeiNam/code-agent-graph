@@ -320,6 +320,9 @@ fn an_edit_request_gets_a_smaller_injection_than_a_question() {
         "{}",
         reply.chars().count()
     );
+    // 잘린 글은 전부라고 말하지 않는다. 빠진 것을 찾으라고 한다.
+    assert!(reply.contains("일부만"), "{reply}");
+    assert!(!reply.contains("다시 찾지 않는다"), "{reply}");
     let question = prompt_payload(&root, "be/services/huge_service.py 의 구조를 설명해줘");
     let asked = hook::respond(&home, "prompt", &question);
     assert!(
