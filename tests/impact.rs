@@ -429,3 +429,73 @@ fn brief_marks_a_linked_hit_of_low_confidence() {
         "{out}"
     );
 }
+
+fn code_hit(file: &str, line: u32, hops: u32, basis: Basis) -> Hit {
+    Hit {
+        repo: "be".to_string(),
+        label: "Symbol".to_string(),
+        name: format!("{file}::f{line}"),
+        file: file.to_string(),
+        line: Some(line),
+        distance: hops,
+        confidence: Confidence::High,
+        column_unknown: false,
+        via: "USES → x.py::C.save".to_string(),
+        basis,
+        symbol_kind: "function".to_string(),
+        hops,
+    }
+}
+
+fn brief_report(dependents: Vec<Hit>) -> ImpactReport {
+    ImpactReport {
+        target: "be/x.py::C.save".to_string(),
+        dependents,
+        dependencies: Vec::new(),
+        notes: Vec::new(),
+        coverage: real_graph::impact::Coverage::default(),
+    }
+}
+
+#[test]
+fn full_lists_every_indirect_file_with_its_count_instead_of_every_hit() {
+    use real_graph::impact_brief::{render, render_full, NAME_ONLY_SHOWN};
+    const FILES: u32 = 12;
+    const PER_FILE: u32 = 5;
+    let indirect = (0..FILES).flat_map(|f| {
+        (1..=PER_FILE).map(move |l| code_hit(&format!("far{f}.py"), l, 2, Basis::Linked))
+    });
+    let by_name = (0..NAME_ONLY_SHOWN as u32 + 3)
+        .map(|n| code_hit(&format!("named{n}.py"), 1, 1, Basis::NameOnly));
+    let report = brief_report(indirect.chain(by_name).collect());
+    let full = render_full(&report, &Default::default());
+    for f in 0..FILES {
+        assert!(
+            full.contains(&format!("    far{f}.py ({PER_FILE}곳)\n")),
+            "{full}"
+        );
+    }
+    // 간접 의존은 파일당 한 줄이다(닿은 곳마다 한 줄이 아니다).
+    assert!(!full.contains("far0.py::f1"), "{full}");
+    assert_eq!(
+        full.matches("(이름만 일치)").count(),
+        NAME_ONLY_SHOWN + 3,
+        "{full}"
+    );
+    assert!(!full.contains("full 로 본다"), "{full}");
+    // 기본 출력은 파일을 줄여 적고 full 을 안내한다.
+    let brief = render(&report, &Default::default());
+    assert!(
+        brief.contains("외 파일 4개") && brief.contains("full 로 본다"),
+        "{brief}"
+    );
+}
+
+#[test]
+fn brief_points_to_full_when_only_name_only_matches_are_cut() {
+    use real_graph::impact_brief::{render, NAME_ONLY_SHOWN};
+    let by_name = (0..NAME_ONLY_SHOWN as u32 + 2)
+        .map(|n| code_hit(&format!("named{n}.py"), 1, 1, Basis::NameOnly));
+    let brief = render(&brief_report(by_name.collect()), &Default::default());
+    assert!(brief.contains("full 로 본다"), "{brief}");
+}

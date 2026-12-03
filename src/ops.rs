@@ -127,17 +127,20 @@ fn impact_report(
 /// 직접 의존하는 곳과 부르는 줄의 코드. 간접 의존은 요약한다.
 pub fn impact(home: &Path, cwd: &Path, app: Option<&str>, target: &str) -> Result<String> {
     let (report, app) = impact_report(home, cwd, app, target)?;
-    let roots = app
-        .repos
-        .iter()
-        .map(|repo| (repo.name.clone(), repo.path.clone()))
-        .collect();
-    Ok(crate::impact_brief::render(&report, &roots))
+    Ok(crate::impact_brief::render(&report, &roots_of(&app)))
 }
 
-/// 모든 단계의 의존과 이름만 일치 전부.
+fn roots_of(app: &AppRef) -> crate::impact_brief::Roots {
+    app.repos
+        .iter()
+        .map(|repo| (repo.name.clone(), repo.path.clone()))
+        .collect()
+}
+
+/// 직접 의존과 이름만 일치 전부, 간접 의존은 파일마다 개수.
 pub fn impact_full(home: &Path, cwd: &Path, app: Option<&str>, target: &str) -> Result<String> {
-    Ok(impact::render(&impact_report(home, cwd, app, target)?.0))
+    let (report, app) = impact_report(home, cwd, app, target)?;
+    Ok(crate::impact_brief::render_full(&report, &roots_of(&app)))
 }
 
 pub fn source(home: &Path, cwd: &Path, app: Option<&str>, targets: &[String]) -> Result<String> {
