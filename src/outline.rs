@@ -372,7 +372,12 @@ pub fn outline(store: &mut Store, app: &AppRef, cwd: &Path, raw: &str) -> Result
         let file = Path::new(&root).join(&path);
         let notes = crate::notes::notes_in_file(store, app, &Target::File { repo, path })?;
         let noted = note_lines(&notes, &file);
-        return Ok(cut(lines, MAX_OUTLINE_LINES) + &noted);
+        // 기록을 제목 바로 아래에 둔다: 긴 구조가 뒤에서 잘려도 기록은 남는다.
+        let shown = cut(lines, MAX_OUTLINE_LINES);
+        return Ok(match shown.split_once('\n') {
+            Some((title, symbols)) => format!("{title}\n{noted}{symbols}"),
+            None => shown + &noted,
+        });
     }
     let whole_repo = app
         .repos

@@ -5,6 +5,7 @@
 
 use crate::impact::{coverage_section, notes_section, Hit, ImpactReport};
 use crate::impact_symbols::Basis;
+use crate::model::Confidence;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
@@ -73,12 +74,15 @@ fn marks(hit: &Hit) -> String {
         Basis::NameOnly => " (이름만 일치)",
         Basis::UnknownImporter => " (심볼 미상)",
     };
+    // 이름만 일치·심볼 미상은 그 표시가 이미 확신 낮음을 뜻한다.
+    let is_low = hit.basis == Basis::Linked && hit.confidence == Confidence::Low;
+    let low = if is_low { " (확신 낮음)" } else { "" };
     let unknown = if hit.column_unknown {
         " (컬럼 미상)"
     } else {
         ""
     };
-    format!("{basis}{unknown}")
+    format!("{basis}{low}{unknown}")
 }
 
 /// 대상이 아닌 것을 거쳐 왔거나 사용이 아닌 관계면 그것을 적는다.

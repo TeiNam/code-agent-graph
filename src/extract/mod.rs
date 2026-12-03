@@ -40,11 +40,20 @@ pub fn walk(root: &Path) -> Result<Vec<String>> {
                 .any(|dir| entry.file_name().to_str() == Some(dir))
         })
         .build();
+    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut files = Vec::new();
     for entry in walker {
         let entry = entry.with_context(|| format!("{} 를 걷는 중 오류", root.display()))?;
         let path = entry.path();
         if !path.is_file() || !has_source_extension(path) {
+            continue;
+        }
+        // 레포 밖을 가리키는 링크는 이 레포의 코드가 아니다(밖의 파일 내용을 내보내지 않는다).
+        let leaves_repo = entry.path_is_symlink()
+            && !path
+                .canonicalize()
+                .is_ok_and(|real| real.starts_with(&real_root));
+        if leaves_repo {
             continue;
         }
         let relative = path.strip_prefix(root).unwrap_or(path);

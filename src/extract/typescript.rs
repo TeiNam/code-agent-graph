@@ -186,7 +186,11 @@ fn parse_file(root: &Path, file: &str, files: &BTreeSet<&str>) -> TsFile {
             visit(tree.root_node(), &context, "", &mut out);
             let wrapped = wrappers::find(tree.root_node(), &source);
             let is_wrapper_fetch = |call: &RawCall| {
-                matches!(call.callee, Callee::Fetch) && wrapped.wrappers.contains(&call.function)
+                let Argument::Literal(url) = &call.argument else {
+                    return false;
+                };
+                let own = (call.function.clone(), url.clone());
+                matches!(call.callee, Callee::Fetch) && wrapped.wrappers.contains(&own)
             };
             TsFile {
                 scope,

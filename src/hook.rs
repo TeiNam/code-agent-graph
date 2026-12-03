@@ -93,6 +93,10 @@ pub fn pre_read(home: &Path, request: &ReadRequest) -> Option<String> {
     if request.session_id.is_empty() {
         return None;
     }
+    // 장치·파이프는 읽기 시작하면 끝나지 않을 수 있다.
+    if !std::fs::metadata(&request.file_path).ok()?.is_file() {
+        return None;
+    }
     let text = std::fs::read_to_string(&request.file_path).ok()?;
     let lines = text.lines().count();
     // 범위를 줬어도 큰 부분을 읽으면 통째 읽기와 같다.

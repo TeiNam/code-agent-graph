@@ -398,3 +398,34 @@ fn brief_caps_name_only_matches_and_counts_the_rest() {
     );
     assert!(out.contains(&format!("이름만 일치 {EXTRA}곳 더")), "{out}");
 }
+
+#[test]
+fn brief_marks_a_linked_hit_of_low_confidence() {
+    use real_graph::impact::Coverage;
+    let hit = Hit {
+        repo: "fe".to_string(),
+        label: "Symbol".to_string(),
+        name: "src/api/word.ts::streamWord".to_string(),
+        file: "src/api/word.ts".to_string(),
+        line: Some(9),
+        distance: 2,
+        confidence: Confidence::Low,
+        column_unknown: false,
+        via: "MAKES → src/api/word.ts:9".to_string(),
+        basis: Basis::Linked,
+        symbol_kind: "function".to_string(),
+        hops: 0,
+    };
+    let report = ImpactReport {
+        target: "GET /api/v2/words/stream".to_string(),
+        dependents: vec![hit],
+        dependencies: Vec::new(),
+        notes: Vec::new(),
+        coverage: Coverage::default(),
+    };
+    let out = real_graph::impact_brief::render(&report, &Default::default());
+    assert!(
+        out.contains("streamWord") && out.contains("(확신 낮음)"),
+        "{out}"
+    );
+}

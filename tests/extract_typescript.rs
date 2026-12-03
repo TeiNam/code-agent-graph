@@ -485,3 +485,21 @@ fn object_of_methods_over_a_fetch_wrapper_is_a_client() {
     // 래퍼 안의 fetch 자체는 호출 한 건으로 세지 않는다.
     assert!(call("request").is_none(), "{:?}", f.api_calls);
 }
+
+#[test]
+fn other_fetch_inside_a_wrapper_is_still_a_call() {
+    let dir = common::tree(&[(
+        "src/api/client.ts",
+        "async function request(path: string) {\n\
+         await fetch('/health');\n\
+         return fetch(`/api${path}`);\n}\n\
+         export const api = { get: (path: string) => request(path) };\n",
+    )]);
+    let f = typescript::extract(dir.path(), &walk(dir.path()).unwrap());
+    let paths: Vec<_> = f
+        .api_calls
+        .iter()
+        .filter_map(|c| c.path.as_deref())
+        .collect();
+    assert_eq!(paths, ["/health"]);
+}

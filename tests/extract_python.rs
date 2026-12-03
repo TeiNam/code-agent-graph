@@ -577,3 +577,18 @@ fn method_of_a_typed_receiver_passed_as_a_value_is_a_use() {
         .unresolved_calls
         .is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn symlink_to_a_file_outside_the_repo_is_not_walked() {
+    let dir = common::tree(&[
+        ("repo/a.py", "def ok():\n    return 1\n"),
+        ("repo/pkg/b.py", "def inner():\n    return 2\n"),
+        ("outside/config.py", "def load():\n    return 'secret'\n"),
+    ]);
+    let root = dir.path().join("repo");
+    std::os::unix::fs::symlink(dir.path().join("outside/config.py"), root.join("leak.py")).unwrap();
+    // 레포 안을 가리키는 링크는 그대로 둔다.
+    std::os::unix::fs::symlink(root.join("pkg/b.py"), root.join("alias.py")).unwrap();
+    assert_eq!(walk(&root).unwrap(), ["a.py", "alias.py", "pkg/b.py"]);
+}
