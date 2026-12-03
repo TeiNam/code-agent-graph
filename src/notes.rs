@@ -204,6 +204,17 @@ fn key_label(key: &str) -> String {
     }
 }
 
+/// 파일과 그 파일이 정의한 심볼에 붙은 기록.
+pub(crate) fn notes_in_file(
+    store: &mut Store,
+    app: &AppRef,
+    file: &Target,
+) -> Result<Vec<NoteView>> {
+    let uids = target_uids(store, app, file)?;
+    let keys = akeys_of(store, &uids)?;
+    notes_for(store, &keys)
+}
+
 /// 주어진 안정 키들 중 하나에라도 붙은 기록.
 pub fn notes_for(store: &mut Store, akeys: &[String]) -> Result<Vec<NoteView>> {
     let rows = store.run(

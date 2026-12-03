@@ -17,15 +17,19 @@ fn file_outline_shows_signatures_ranges_and_links() {
     let out = outline_of("be/services/report_service.py");
     assert!(out.starts_with("be/services/report_service.py\n"), "{out}");
     assert!(out.contains("  class ReportService(BaseService)"), "{out}");
-    assert!(out.contains("    def build(self, user_id, sink)"), "{out}");
-    assert!(out.contains(":14-18"), "{out}");
+    // 정렬용 공백 없이 시그니처 바로 뒤에 줄 범위가 온다.
     assert!(
-        out.contains("uses    services/auth_service.py::AuthService.get_me"),
+        out.contains("    def build(self, user_id, sink)  :14-18\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("uses    ReportService.audit, services/auth_service.py::AuthService.get_me"),
         "{out}"
     );
     assert!(out.contains("수신자 미상 호출  write"), "{out}");
     assert!(
-        out.contains("used by 1곳: services/report_service.py::ReportService.build"),
+        // 같은 파일의 심볼은 파일 경로를 되풀이하지 않는다.
+        out.contains("used by 1곳: ReportService.build\n"),
         "{out}"
     );
     let auth = outline_of("be/services/auth_service.py");
@@ -36,17 +40,37 @@ fn file_outline_shows_signatures_ranges_and_links() {
 #[test]
 fn folder_outline_lists_files_with_top_level_symbols() {
     let out = outline_of("be/services");
+    // 파일마다 최상위 심볼의 시그니처와 줄 범위를 준다(파일을 하나씩 다시 묻지 않게).
     assert!(
-        out.contains("services/report_service.py  — summarize, ReportService, export_all"),
+        out.contains(
+            "  services/report_service.py\n    def summarize(rows)  :6-7\n    \
+             class ReportService(BaseService)  :10-21\n    def export_all(registry)  :24-25\n"
+        ),
         "{out}"
     );
     assert!(!out.contains("def build"), "{out}");
     assert!(!out.contains("apis/routes"), "{out}");
     let repo = outline_of("repo:fe");
-    assert!(
-        repo.contains("src/pages/Badge.tsx  — useBadge, Badge"),
-        "{repo}"
-    );
+    assert!(repo.contains("  src/pages/Badge.tsx\n"), "{repo}");
+    assert!(repo.contains("useBadge"), "{repo}");
+}
+
+#[test]
+fn folder_too_large_for_signatures_falls_back_to_names() {
+    let dir = common::fixture();
+    let many = common::app_root(&dir).join("be/many");
+    std::fs::create_dir_all(&many).unwrap();
+    for n in 0..outline::MAX_FOLDER_LINES {
+        std::fs::write(
+            many.join(format!("m{n}.py")),
+            format!("def f{n}(x):\n    return x\n"),
+        )
+        .unwrap();
+    }
+    let (mut s, app, _) = common::indexed(&dir);
+    let out = outline::outline(&mut s, &app, &common::app_root(&dir), "be/many").unwrap();
+    assert!(out.contains("many/m7.py  — f7\n"), "{out}");
+    assert!(!out.contains("def f7(x)"), "{out}");
 }
 
 #[test]

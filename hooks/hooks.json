@@ -1,0 +1,26 @@
+{
+  "description": "세션을 시작할 때 real-graph 사용을 안내하고, 인덱싱된 큰 파일을 통째로 읽으려 하면 구조(outline)를 먼저 돌려준다.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v real-graph >/dev/null 2>&1 && real-graph hook session-start; exit 0"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v real-graph >/dev/null 2>&1 && real-graph hook pre-read; exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}

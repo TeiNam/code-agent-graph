@@ -20,6 +20,7 @@ CLI 이면서 MCP 서버이고, Claude Code 와 Codex 양쪽의 플러그인이�
 - [빠른 시작](#빠른-시작)
 - [명령](#명령)
 - [MCP 도구](#mcp-도구)
+- [훅](#훅)
 - [대상 표기](#대상-표기)
 - [출력 읽는 법](#출력-읽는-법)
 - [무엇을 추출하나](#무엇을-추출하나)
@@ -33,15 +34,15 @@ CLI 이면서 MCP 서버이고, Claude Code 와 Codex 양쪽의 플러그인이�
 ```
 레포 ──tree-sitter──▶ 사실 ──해석──▶ 그래프(Relate) ──▶ CLI / MCP 도구
  *.py *.ts *.tsx *.js   심볼, import,    File, Symbol,       outline, impact,
- *.jsx *.mjs *.cjs      호출, SQL        Endpoint, ApiCall,  search, note
- *.rs *.sql                              Table, Column
+ *.jsx *.mjs *.cjs      호출, SQL        Endpoint, ApiCall,  source, search,
+ *.rs *.sql                              Table, Column       note
 ```
 
 - **파싱.** 파일마다 tree-sitter 로 읽는다. 컴파일하거나 실행하지 않고 언어 서버도 필요 없다. 이 레포(58 파일, 심볼 약 800개)를 인덱싱하는 데 1초쯤 걸린다.
 - **해석.** 확실히 풀리는 참조만 확정으로 잇는다: 같은 파일, import, `self`/`this`, 코드에 타입이 적힌 수신자. 타입을 모르는 수신자의 메서드 호출은 이름으로 남겨 "이름만 일치" 로 보여 준다. 조용히 버리는 것은 없다.
 - **레포를 넘는 연결.** 프론트엔드의 `axios`/`fetch` 호출을 메서드와 경로가 같은 백엔드 엔드포인트와 짝짓는다. SQL 문자열은 스키마 파일의 테이블·컬럼에 잇는다.
 - **최신 유지.** 조회할 때 마지막 인덱싱 뒤로 파일이 바뀌었으면 먼저 다시 인덱싱한다.
-- **기억.** 기록(규칙, 함정, 리뷰 지적)을 파일·심볼·엔드포인트·테이블·컬럼에 붙여 두면 그 대상의 `impact` 에 계속 함께 나온다.
+- **기억.** 기록(규칙, 함정, 리뷰 지적)을 파일·심볼·엔드포인트·테이블·컬럼에 붙여 두면 그 대상의 `impact` 와 그 파일의 `outline` 에 계속 함께 나온다. 기록 뒤에 파일이 바뀌었으면 표시해서, 믿기 전에 확인하게 한다.
 
 ## 설치
 
@@ -73,7 +74,7 @@ codex plugin add real-graph@real-graph
 
 받아 둔 폴더도 된다: `codex plugin marketplace add /path/to/code-agent-real-graph`. `codex plugin list --marketplace real-graph` 와 `codex mcp list` 로 확인한다.
 
-두 플러그인 모두 스킬 `real-graph`(언제 어떤 도구를 부를지)와 MCP 도구 다섯 개를 붙인다. 도구가 뜨지 않으면 같은 셸에서 `real-graph --version` 이 되는지 본다.
+두 플러그인 모두 스킬 `real-graph`(언제 어떤 도구를 부를지)와 MCP 도구 여섯 개를 붙인다. Claude Code 플러그인은 [훅](#훅) 두 개도 함께 설치한다(Codex 플러그인에는 없다). 도구가 뜨지 않으면 같은 셸에서 `real-graph --version` 이 되는지 본다.
 
 ### MCP 서버만 쓰기
 
@@ -93,37 +94,52 @@ real-graph add .                 # 앱으로 등록하고 인덱싱한다
 real-graph outline src/notes.rs  # 파일을 열지 않고 구조 보기
 real-graph impact src/extract/tree.rs::line   # 이 함수에 의존하는 곳
 real-graph impact user.nickname  # 이 컬럼을 읽고 쓰는 곳
+real-graph source src/hook.rs::cwd_of         # 심볼 하나의 본문
 real-graph search receiver_key   # 이름 일부로 대상 찾기
 ```
 
 파일의 `outline`:
 
 ```
-real-graph/src/notes.rs
-  pub const SEARCH_LIMIT: usize = 50                    :17  검색 결과 최대 개수.
-      used by 1곳: src/notes.rs::search
-  pub enum NoteKind                                     :21-26
-      used by 12곳: src/notes.rs::NoteKind.as_str, src/notes.rs::NoteKind.from_str, src/notes.rs::add_note, …
-    pub fn as_str(self) -> &'static str                 :29-36
-        uses    src/notes.rs::NoteKind
-        used by 1곳: src/notes.rs::add_note
-  fn strings(values: &[String]) -> Value                :72-74
-      uses    src/store.rs::list, src/store.rs::s
-      수신자 미상 호출  collect, map, iter
-      used by 2곳: src/notes.rs::akeys_of, src/notes.rs::notes_for
+real-graph/src/source.rs
+  pub const MAX_LINES: usize = 300  :11  한 심볼에서 돌려주는 최대 줄 수.
+      used by 1곳: body
+  fn body(store: &mut Store, app: &AppRef, cwd: &Path, raw: &str) -> Result<String>  :13-45
+      uses    MAX_LINES, src/graph.rs::symbol_name, src/graph.rs::uid, src/impact.rs::Target, …
+      수신자 미상 호출  context, first, max, join, …
+      used by 1곳: source
+  pub fn source(store: &mut Store, app: &AppRef, cwd: &Path, targets: &[String]) -> Result<String>  :48-57  심볼들의 본문. 하나라도 찾지 못하면 오류다.
+      uses    body, src/registry.rs::AppRef, src/store.rs::Store
+      used by 1곳: src/ops.rs::source
 ```
 
-함수의 `impact`:
+함수의 `impact`. 부르는 줄의 코드까지 나오므로 다시 grep 하지 않아도 된다:
 
 ```
 대상: real-graph/src/extract/tree.rs::line
 
-따라 확인할 곳 (이 대상에 의존)
+직접 의존 17곳 (고치면 함께 확인)
   real-graph
-    src/extract/python.rs::routes:513  [function]  USES → src/extract/tree.rs::line
-    src/extract/rust_symbols.rs::Builder.add:133  [method]  USES → src/extract/tree.rs::line
-    src/extract/python.rs::visit:126  [function]  USES → src/extract/python.rs::routes
+    src/extract/python.rs
+      :176 report_unresolved  | line: line(node),
+      :513 routes  | line: line(decorator),
+      …
+    src/extract/rust_symbols.rs
+      :133 Builder.add  | line: line(node),
     …
+
+간접 의존 202곳
+  real-graph 202곳: src/extract/mod.rs, src/extract/python.rs, … 외 파일 18개
+```
+
+심볼의 `source`. 파일 전체가 아니라 그 본문만 준다:
+
+```
+real-graph/src/hook.rs::cwd_of  :65-68
+65  pub fn cwd_of(payload: &str) -> Option<String> {
+66      let parsed: Payload = serde_json::from_str(payload).ok()?;
+67      (!parsed.cwd.is_empty()).then_some(parsed.cwd)
+68  }
 ```
 
 ## 명령
@@ -133,13 +149,16 @@ real-graph/src/notes.rs
 | `real-graph add <경로>` | git 레포나 `repos.txt` 가 있는 폴더를 앱으로 등록하고 인덱싱한다 |
 | `real-graph add --app <이름> <경로>...` | 떨어져 있는 레포 폴더들을 한 앱으로 묶는다 |
 | `real-graph index` | 다시 인덱싱한다. 조회할 때 파일이 바뀌었으면 알아서 한다 |
-| `real-graph impact <대상>` | 대상에 의존하는 곳과 대상이 의존하는 곳을 보여 준다 |
-| `real-graph outline <파일\|폴더\|repo:이름>` | 파일이면 심볼의 시그니처·줄 범위·테이블·부르는 곳과 불리는 곳을, 폴더나 레포면 파일별 최상위 심볼 이름을 보여 준다 |
+| `real-graph impact <대상>` | 직접 의존하는 곳을 부르는 줄의 코드와 함께, 간접 의존은 파일별 개수로, 그리고 대상이 쓰는 것을 보여 준다 |
+| `real-graph impact --full <대상>` | 모든 거리의 의존을 한 줄에 하나씩 전부 보여 준다 |
+| `real-graph source <파일::심볼>...` | 심볼마다 본문을 줄 번호와 함께 준다(심볼당 최대 300줄) |
+| `real-graph outline <파일\|폴더\|repo:이름>` | 파일이면 심볼의 시그니처·줄 범위·테이블·부르는 곳과 불리는 곳을, 폴더나 레포면 파일별로 내보낸 심볼의 시그니처를(폴더가 크면 이름만) 보여 준다 |
 | `real-graph search <검색어>` | 이름·경로 일부로 파일, 심볼, 엔드포인트, 테이블·컬럼을 찾는다 |
 | `real-graph note <내용> --on <대상> --kind <종류>` | 기록을 붙인다. `--on` 은 여러 번 줄 수 있고, 종류는 `rule`·`pitfall`·`review`·`summary` |
 | `real-graph forget <id>` | 기록을 지운다 |
 | `real-graph status` | 레포 상태, 심볼 수, 해석하지 못한 것 전부, 대상이 사라진 기록을 보여 준다 |
 | `real-graph serve` | stdio MCP 서버로 실행한다 |
+| `real-graph hook <session-start\|pre-read>` | 플러그인 훅이 부른다. 훅 입력을 stdin 으로 받는다 |
 
 앱은 명령을 실행한 폴더로 정해진다. 다른 앱을 보려면 `--app <이름>` 을 준다. 그래프는 `~/.real-graph/` 에 있고 `REAL_GRAPH_HOME` 으로 옮길 수 있다.
 
@@ -148,12 +167,22 @@ real-graph/src/notes.rs
 | 도구 | 에이전트가 부르는 때 |
 |---|---|
 | `outline` | 파일을 열기 전. 그 뒤에는 필요한 줄 범위만 읽는다 |
-| `impact` | 함수, 엔드포인트, 요청·응답 모델, 스키마, SQL 을 고치기 전 |
+| `source` | 파일 대신 함수·클래스 하나만 읽을 때. 여러 대상을 한 번에 받는다 |
+| `impact` | 누가 쓰는지 찾을 때, 그리고 함수, 엔드포인트, 요청·응답 모델, 스키마, SQL 을 고치기 전. `full: true` 면 전부 나온다 |
 | `search` | 대상의 정확한 이름을 모를 때. 결과의 target 을 그대로 `impact` 에 넘긴다 |
-| `note` | 코드에 없는 규칙이나 함정을 알게 됐을 때 |
+| `note` | 코드를 읽은 뒤: 파일·함수가 하는 일(`summary`), 코드에 없는 규칙·함정·리뷰 지적 |
 | `forget` | 기록이 틀렸거나 낡았을 때 |
 
 함께 들어 있는 스킬(`skills/real-graph/SKILL.md`)이 언제 무엇을 부를지, 결과의 어느 부분을 직접 확인해야 하는지 알려 준다.
+
+## 훅
+
+도구를 설치하는 것만으로는 부족하다. 측정해 보니 MCP 도구만 있을 때 에이전트는 한 번도 부르지 않았다. 그래서 Claude Code 플러그인은 훅 두 개(`hooks/hooks.json`)를 함께 설치한다. 등록된 앱 밖이거나 `real-graph` 가 `PATH` 에 없으면 둘 다 아무것도 하지 않는다.
+
+| 훅 | 하는 일 |
+|---|---|
+| `SessionStart` | 이 폴더가 인덱싱돼 있다는 것, 어떤 질문에 어떤 도구를 쓰는지, 코드를 읽은 뒤 기록을 남기라는 것을 알려 준다 |
+| `Read` 의 `PreToolUse` | 인덱싱된 파일을 200줄 이상 읽으려 하면 첫 번째는 그 파일의 구조(기록 포함)를 대신 돌려준다. 범위를 좁힌 읽기, 작은 파일, 같은 세션에서 같은 읽기를 다시 부른 경우는 통과한다 |
 
 ## 대상 표기
 
@@ -172,8 +201,12 @@ real-graph/src/notes.rs
 
 | 표시 | 뜻 |
 |---|---|
-| `따라 확인할 곳 (이 대상에 의존)` | 대상에 의존하는 곳. 대상을 고치면 함께 확인한다 |
-| `이 대상이 의존하는 곳` | 대상이 의존하는 곳 |
+| `직접 의존 N곳 (고치면 함께 확인)` | 대상을 직접 쓰는 곳. `:15 이름 \| 코드` 는 줄, 그 줄이 속한 심볼, 그 줄의 코드다 |
+| `간접 의존 N곳` | 다른 것을 거쳐 대상에 닿는 곳. 레포·파일별 개수로 나온다 |
+| `이 대상이 쓰는 것` | 대상이 쓰는 것 |
+| `따라 확인할 곳`, `이 대상이 의존하는 곳` | 같은 두 방향의 `--full` 출력. 의존 하나가 한 줄이다 |
+| `기록` | 대상에, 또는 그 파일과 파일 안 심볼에 붙은 기록 |
+| `기록 뒤 파일이 바뀜` | 기록을 남긴 뒤 파일이 바뀌었다. 맞는지 확인하고 틀렸으면 `forget` 한다 |
 | `uses` / `used by N곳` | 심볼에서 나가는, 심볼로 들어오는 확정 연결 |
 | `reads` / `writes` | 심볼이 읽고 쓰는 테이블·컬럼 |
 | `수신자 미상 호출` | 수신자 타입을 몰라 이름으로 남긴 메서드 호출 |
@@ -239,7 +272,8 @@ claude plugin validate .
 |---|---|
 | `src/extract/` | 언어별 추출기, 공통 해석기(`resolve.rs`), SQL 분석(`sql.rs`) |
 | `src/index.rs`, `src/graph.rs`, `src/store.rs` | 인덱싱과 Relate 저장소 |
-| `src/impact.rs`, `src/outline.rs`, `src/notes.rs` | 조회 |
+| `src/impact.rs`, `src/impact_brief.rs`, `src/outline.rs`, `src/source.rs`, `src/notes.rs` | 조회 |
+| `src/hook.rs`, `hooks/` | Claude Code 훅 |
 | `src/mcp.rs` | MCP 서버 |
 | `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `.mcp.json`, `skills/` | 플러그인·마켓플레이스 매니페스트 |
 | `docs/superpowers/specs/` | 설계 문서 |

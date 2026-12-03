@@ -136,6 +136,7 @@ fn truncation_keeps_the_nearest_hits() {
         via: String::new(),
         basis: Basis::Linked,
         symbol_kind: String::new(),
+        hops: distance,
     };
     let repo = |name: &str| RepoCoverage {
         name: name.to_string(),
@@ -361,4 +362,39 @@ fn file_level_chains_still_reach_endpoints_and_the_frontend() {
         "{:?}",
         names(&r.dependencies)
     );
+}
+
+#[test]
+fn brief_caps_name_only_matches_and_counts_the_rest() {
+    use real_graph::impact::{Coverage, ImpactReport};
+    use real_graph::impact_brief::{render, NAME_ONLY_SHOWN};
+    const EXTRA: usize = 7;
+    let hit = |n: usize| Hit {
+        repo: "be".to_string(),
+        label: "Symbol".to_string(),
+        name: format!("a{n}.py::f"),
+        file: format!("a{n}.py"),
+        line: Some(1),
+        distance: 1,
+        confidence: Confidence::Low,
+        column_unknown: false,
+        via: "이름만 일치 → x.py::C.save".to_string(),
+        basis: Basis::NameOnly,
+        symbol_kind: "function".to_string(),
+        hops: 1,
+    };
+    let report = ImpactReport {
+        target: "be/x.py::C.save".to_string(),
+        dependents: (0..NAME_ONLY_SHOWN + EXTRA).map(hit).collect(),
+        dependencies: Vec::new(),
+        notes: Vec::new(),
+        coverage: Coverage::default(),
+    };
+    let out = render(&report, &Default::default());
+    assert_eq!(
+        out.matches("(이름만 일치)").count(),
+        NAME_ONLY_SHOWN,
+        "{out}"
+    );
+    assert!(out.contains(&format!("이름만 일치 {EXTRA}곳 더")), "{out}");
 }

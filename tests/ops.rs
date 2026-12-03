@@ -140,3 +140,42 @@ fn notes_attach_to_an_app_without_source() {
     let out = ops::impact(&home, &repo, Some("docs"), "app").unwrap();
     assert!(out.contains("배포 전 확인"), "{out}");
 }
+
+const GET_ME: &str = "be/services/auth_service.py::AuthService.get_me";
+
+#[test]
+fn impact_is_brief_by_default_and_shows_the_calling_line() {
+    let dir = common::fixture();
+    let (home, root) = (dir.path().join("home"), common::app_root(&dir));
+    ops::add(&home, &root).unwrap();
+    let out = ops::impact(&home, &root, None, GET_ME).unwrap();
+    // 파일별로 묶고, 부르는 줄의 코드를 함께 준다(다시 grep 하지 않게).
+    assert!(out.contains("    services/report_service.py\n"), "{out}");
+    assert!(
+        out.contains(":15 ReportService.build  | me = self.auth.get_me(user_id)"),
+        "{out}"
+    );
+    // 다른 레포로 넘어간 간접 의존은 파일 이름으로 남는다.
+    assert!(out.contains("src/pages/Badge.tsx"), "{out}");
+    let repeated = "USES → services/auth_service.py::AuthService.get_me";
+    assert!(!out.contains(repeated), "{out}");
+    let full = ops::impact_full(&home, &root, None, GET_ME).unwrap();
+    assert!(full.contains(repeated), "{full}");
+    assert!(out.len() < full.len(), "{} >= {}", out.len(), full.len());
+}
+
+#[test]
+fn source_returns_only_the_symbol_body_with_line_numbers() {
+    let dir = common::fixture();
+    let (home, root) = (dir.path().join("home"), common::app_root(&dir));
+    ops::add(&home, &root).unwrap();
+    let out = ops::source(&home, &root, None, &[GET_ME.to_string()]).unwrap();
+    assert!(out.contains(":8-16"), "{out}");
+    assert!(out.contains("8       def get_me(self, user_id):"), "{out}");
+    assert!(out.contains("WHERE user_id = %s"), "{out}");
+    assert!(!out.contains("def __init__"), "{out}");
+    let error = ops::source(&home, &root, None, &["be/main.py".to_string()])
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("파일::심볼"), "{error}");
+}

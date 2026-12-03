@@ -47,7 +47,7 @@ fn cli_note_takes_several_targets() {
 }
 
 #[test]
-fn mcp_server_lists_five_tools_and_answers_impact() {
+fn mcp_server_lists_its_tools_and_answers_impact() {
     let dir = common::fixture();
     let (home, root) = (dir.path().join("home"), common::app_root(&dir));
     common::run_cli(&home, &root, &["add", "."]);
@@ -68,8 +68,14 @@ fn mcp_server_lists_five_tools_and_answers_impact() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names.len(), 5);
-    for n in ["impact", "note", "forget", "search", "outline"] {
+    // 도구가 지연 로드돼도 에이전트가 언제 부를지 알도록 서버 지시문을 싣는다.
+    let instructions = replies[0]["result"]["instructions"].as_str().unwrap_or("");
+    assert!(
+        instructions.contains("outline") && instructions.contains("impact"),
+        "{instructions}"
+    );
+    assert_eq!(names.len(), 6);
+    for n in ["impact", "note", "forget", "search", "outline", "source"] {
         assert!(names.contains(&n));
     }
     assert!(replies[2]["result"]["content"][0]["text"]
