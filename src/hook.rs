@@ -17,6 +17,14 @@ const STATE_DIR: &str = "hook-state";
 /// 훅이 돌려주는 글의 최대 글자 수(훅 컨텍스트가 잘리는 한도 아래로 둔다).
 pub const REPLY_MAX_CHARS: usize = 9_000;
 const CUT_NOTICE: &str = "\n… (잘림. real-graph 의 outline 도구로 전체를 본다)";
+/// 프롬프트에 미리 붙이는 글의 최대 글자 수. 요청마다 드는 비용이라 작게 둔다.
+pub const PROMPT_REPLY_CHARS: usize = 6_000;
+/// 프롬프트에서 미리 조회하는 파일 수.
+const PROMPT_FILES: usize = 2;
+/// 파일 하나에서 미리 조회하는 심볼 수.
+const PROMPT_SYMBOLS: usize = 2;
+/// 이보다 짧은 낱말은 심볼 이름으로 보지 않는다(`id`, `db` 같은 것이 걸린다).
+const PROMPT_NAME_MIN_CHARS: usize = 4;
 
 /// `Read` 호출 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +52,8 @@ struct Payload {
     session_id: String,
     cwd: String,
     tool_input: ToolInput,
+    /// `UserPromptSubmit` 의 사용자 요청.
+    prompt: String,
 }
 
 impl ReadRequest {
@@ -137,11 +147,74 @@ pub fn session_start(home: &Path, cwd: &Path) -> Option<String> {
     ))
 }
 
+/// 프롬프트를 경로·식별자 낱말로 자른다(한글 조사가 붙어 있어도 떨어진다).
+fn words(prompt: &str) -> Vec<&str> {
+    prompt
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "/._-".contains(c)))
+        .map(|word| word.trim_matches('.'))
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// 파일 하나에 대해 미리 넣을 글: 프롬프트가 그 파일의 심볼을 말하면 그 심볼의 `impact`,
+/// 아니면 (큰 파일일 때만) 파일의 구조.
+fn prompt_file(home: &Path, cwd: &Path, file: &str, names: &[&str]) -> Option<String> {
+    let text = std::fs::read_to_string(cwd.join(file)).ok()?;
+    let targets: Vec<String> = names
+        .iter()
+        .filter(|name| crate::impact_text::mentions(&text, name))
+        .flat_map(|name| ops::symbols_named(home, cwd, file, name).unwrap_or_default())
+        .take(PROMPT_SYMBOLS)
+        .collect();
+    if !targets.is_empty() {
+        return ops::impact_many(home, cwd, None, &targets, false).ok();
+    }
+    if text.lines().count() < READ_GATE_LINES {
+        return None;
+    }
+    ops::outline(home, cwd, None, file).ok()
+}
+
+/// 요청에 인덱싱된 파일이 나오면 그 구조나 호출처를 미리 넣는다. 도구를 찾고 부르는 턴을 없앤다.
+pub fn prompt_context(home: &Path, cwd: &Path, prompt: &str) -> Option<String> {
+    ops::app_name(home, cwd).ok()?;
+    let words = words(prompt);
+    let mut files: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|word| word.contains('.') && cwd.join(word).is_file())
+        .collect();
+    files.dedup();
+    let names: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|word| word.len() >= PROMPT_NAME_MIN_CHARS && !word.contains(['/', '.']))
+        .collect();
+    let found: Vec<String> = files
+        .iter()
+        .take(PROMPT_FILES)
+        .filter_map(|file| prompt_file(home, cwd, file, &names))
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    let head = "real-graph 가 이 요청에 나온 대상을 미리 조회했다. 아래에 답이 있으면 같은 것을 \
+                도구로 다시 찾지 않는다(outline·impact·Grep·Read). 여기에 없는 것만 더 조회한다.";
+    Some(capped_at(
+        format!("{head}\n\n{}", found.join("\n")),
+        PROMPT_REPLY_CHARS,
+    ))
+}
+
 fn capped(text: String) -> String {
-    if text.chars().count() <= REPLY_MAX_CHARS {
+    capped_at(text, REPLY_MAX_CHARS)
+}
+
+fn capped_at(text: String, max: usize) -> String {
+    if text.chars().count() <= max {
         return text;
     }
-    let keep = REPLY_MAX_CHARS - CUT_NOTICE.chars().count();
+    let keep = max - CUT_NOTICE.chars().count();
     let head: String = text.chars().take(keep).collect();
     format!("{head}{CUT_NOTICE}")
 }
@@ -152,6 +225,10 @@ pub fn respond(home: &Path, event: &str, payload: &str) -> String {
     match event {
         "session-start" => cwd_of(payload)
             .and_then(|cwd| session_start(home, Path::new(&cwd)))
+            .unwrap_or_default(),
+        "prompt" => serde_json::from_str::<Payload>(payload)
+            .ok()
+            .and_then(|parsed| prompt_context(home, Path::new(&parsed.cwd), &parsed.prompt))
             .unwrap_or_default(),
         "pre-read" => ReadRequest::parse(payload)
             .ok()

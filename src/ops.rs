@@ -161,6 +161,48 @@ pub fn outline(home: &Path, cwd: &Path, app: Option<&str>, target: &str) -> Resu
     Ok(stale_warning(&fresh.stale) + &shown)
 }
 
+/// 대상마다 `one` 을 돌려 이어 붙인다. 하나뿐이면 오류를 그대로 내고, 여럿이면 실패한 대상만 오류로 적는다.
+fn each(targets: &[String], one: impl Fn(&str) -> Result<String>) -> Result<String> {
+    match targets {
+        [] => anyhow::bail!("대상을 하나 이상 주세요"),
+        [only] => one(only),
+        many => Ok(many
+            .iter()
+            .map(|target| one(target).unwrap_or_else(|e| format!("대상: {target}\n  오류: {e}\n")))
+            .collect::<Vec<String>>()
+            .join("\n")),
+    }
+}
+
+/// 여러 대상의 `impact` 를 한 번에.
+pub fn impact_many(
+    home: &Path,
+    cwd: &Path,
+    app: Option<&str>,
+    targets: &[String],
+    full: bool,
+) -> Result<String> {
+    let run = if full { impact_full } else { impact };
+    each(targets, |target| run(home, cwd, app, target))
+}
+
+/// 여러 파일·폴더의 `outline` 을 한 번에.
+pub fn outline_many(
+    home: &Path,
+    cwd: &Path,
+    app: Option<&str>,
+    targets: &[String],
+) -> Result<String> {
+    each(targets, |target| outline(home, cwd, app, target))
+}
+
+/// 파일 안에서 짧은 이름이 `short` 인 심볼들의 `impact` 대상 표기(`파일::Class.method`).
+pub fn symbols_named(home: &Path, cwd: &Path, file: &str, short: &str) -> Result<Vec<String>> {
+    let mut fresh = fresh(home, cwd, None)?;
+    let names = crate::outline::symbols_named(&mut fresh.store, &fresh.app, cwd, file, short)?;
+    Ok(names.iter().map(|name| format!("{file}::{name}")).collect())
+}
+
 pub fn search(home: &Path, cwd: &Path, app: Option<&str>, query: &str) -> Result<String> {
     let mut fresh = fresh(home, cwd, app)?;
     let hits = notes::search(&mut fresh.store, &fresh.app, query)?;

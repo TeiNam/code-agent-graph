@@ -77,7 +77,7 @@ codex plugin add real-graph@real-graph
 
 받아 둔 폴더도 된다: `codex plugin marketplace add /path/to/code-agent-real-graph`. `codex plugin list --marketplace real-graph` 와 `codex mcp list` 로 확인한다.
 
-두 플러그인 모두 스킬 `real-graph`(언제 어떤 도구를 부를지)와 MCP 도구 여섯 개를 붙인다. Claude Code 플러그인은 [훅](#훅) 두 개도 함께 설치한다(Codex 플러그인에는 없다). 도구가 뜨지 않으면 같은 셸에서 `real-graph --version` 이 되는지 본다.
+두 플러그인 모두 스킬 `real-graph`(언제 어떤 도구를 부를지)와 MCP 도구 여섯 개를 붙인다. Claude Code 플러그인은 [훅](#훅) 세 개도 함께 설치한다(Codex 플러그인에는 없다). 도구가 뜨지 않으면 같은 셸에서 `real-graph --version` 이 되는지 본다.
 
 ### MCP 서버만 쓰기
 
@@ -152,16 +152,16 @@ real-graph/src/hook.rs::cwd_of  :65-68
 | `real-graph add <경로>` | git 레포나 `repos.txt` 가 있는 폴더를 앱으로 등록하고 인덱싱한다 |
 | `real-graph add --app <이름> <경로>...` | 떨어져 있는 레포 폴더들을 한 앱으로 묶는다 |
 | `real-graph index` | 다시 인덱싱한다. 조회할 때 파일이 바뀌었으면 알아서 한다 |
-| `real-graph impact <대상>` | 직접 의존하는 곳을 부르는 줄의 코드와 함께, 간접 의존은 파일별 개수로, 그리고 대상이 쓰는 것을 보여 준다 |
+| `real-graph impact <대상>...` | 직접 의존하는 곳을 부르는 줄의 코드와 함께, 간접 의존은 파일별 개수로, 그리고 대상이 쓰는 것을 보여 준다 |
 | `real-graph impact --full <대상>` | 같은 형식에서 줄이지 않는다: 이름만 일치 전부, 간접으로 닿는 파일 전부와 개수, 대상이 쓰는 것 전부 |
 | `real-graph source <파일::심볼>...` | 심볼마다 본문을 줄 번호와 함께 준다(심볼당 최대 300줄) |
-| `real-graph outline <파일\|폴더\|repo:이름>` | 파일이면 심볼의 시그니처·줄 범위·테이블·부르는 곳과 불리는 곳을, 폴더나 레포면 파일별로 내보낸 심볼의 시그니처를(폴더가 크면 이름만) 보여 준다 |
+| `real-graph outline <파일\|폴더\|repo:이름>...` | 파일이면 심볼의 시그니처·줄 범위·테이블·부르는 곳과 불리는 곳을, 폴더나 레포면 파일별로 내보낸 심볼의 시그니처를(폴더가 크면 이름만) 보여 준다 |
 | `real-graph search <검색어>` | 이름·경로 일부로 파일, 심볼, 엔드포인트, 테이블·컬럼을 찾는다 |
 | `real-graph note <내용> --on <대상> --kind <종류>` | 기록을 붙인다. `--on` 은 여러 번 줄 수 있고, 종류는 `rule`·`pitfall`·`review`·`summary` |
 | `real-graph forget <id>` | 기록을 지운다 |
 | `real-graph status` | 레포 상태, 심볼 수, 해석하지 못한 것 전부, 대상이 사라진 기록을 보여 준다 |
 | `real-graph serve` | stdio MCP 서버로 실행한다 |
-| `real-graph hook <session-start\|pre-read>` | 플러그인 훅이 부른다. 훅 입력을 stdin 으로 받는다 |
+| `real-graph hook <session-start\|prompt\|pre-read>` | 플러그인 훅이 부른다. 훅 입력을 stdin 으로 받는다 |
 
 앱은 명령을 실행한 폴더로 정해진다. 다른 앱을 보려면 `--app <이름>` 을 준다. 그래프는 `~/.real-graph/` 에 있고 `REAL_GRAPH_HOME` 으로 옮길 수 있다.
 
@@ -180,11 +180,12 @@ real-graph/src/hook.rs::cwd_of  :65-68
 
 ## 훅
 
-도구를 설치하는 것만으로는 부족하다. 측정해 보니 MCP 도구만 있을 때 에이전트는 한 번도 부르지 않았다. 그래서 Claude Code 플러그인은 훅 두 개(`hooks/hooks.json`)를 함께 설치한다. 등록된 앱 밖이거나 `real-graph` 가 `PATH` 에 없으면 둘 다 아무것도 하지 않는다.
+도구를 설치하는 것만으로는 부족하다. 측정해 보니 MCP 도구만 있을 때 에이전트는 한 번도 부르지 않았다. 그래서 Claude Code 플러그인은 훅 세 개(`hooks/hooks.json`)를 함께 설치한다. 등록된 앱 밖이거나 `real-graph` 가 `PATH` 에 없으면 아무것도 하지 않는다.
 
 | 훅 | 하는 일 |
 |---|---|
 | `SessionStart` | 이 폴더가 인덱싱돼 있다는 것, 어떤 질문에 어떤 도구를 쓰는지, 코드를 읽은 뒤 기록을 남기라는 것을 알려 준다 |
+| `UserPromptSubmit` | 요청에 인덱싱된 파일이 나오면 에이전트가 시작하기 전에 답을 미리 조회해 넣는다. 요청이 그 파일의 심볼을 말하면 그 심볼의 호출처를, 아니면 큰 파일의 구조를 넣는다. 요청당 파일 2개, 6,000자까지다. 도구를 찾고 부르는 턴이 없어진다 |
 | `Read` 의 `PreToolUse` | 인덱싱된 파일을 200줄 이상 읽으려 하면 첫 번째는 그 파일의 구조(기록 포함)를 대신 돌려준다. 범위를 좁힌 읽기, 작은 파일, 같은 세션에서 같은 읽기를 다시 부른 경우는 통과한다 |
 
 ## 대상 표기

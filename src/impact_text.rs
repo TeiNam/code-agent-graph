@@ -23,7 +23,7 @@ fn is_word(c: char) -> bool {
 }
 
 /// 줄에 이름이 낱말로(다른 식별자의 일부가 아니게) 나오나.
-fn mentions(line: &str, name: &str) -> bool {
+pub(crate) fn mentions(line: &str, name: &str) -> bool {
     line.match_indices(name).any(|(at, _)| {
         let before = line[..at].chars().next_back();
         let after = line[at + name.len()..].chars().next();

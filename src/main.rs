@@ -37,8 +37,9 @@ enum Command {
     },
     /// 대상을 고치면 따라 확인할 곳을 보여 준다
     Impact {
-        /// 파일 경로, 파일::심볼, "GET /api/v2/…", table, table.column, repo:<이름>, app
-        target: String,
+        /// 파일 경로, 파일::심볼, "GET /api/v2/…", table, table.column, repo:<이름>, app (여러 개 줄 수 있다)
+        #[arg(required = true)]
+        targets: Vec<String>,
         /// 간접 의존과 이름만 일치를 전부 보여 준다
         #[arg(long)]
         full: bool,
@@ -55,8 +56,9 @@ enum Command {
     },
     /// 파일·폴더의 구조(심볼, 시그니처, 쓰는 곳)를 파일을 열지 않고 보여 준다
     Outline {
-        /// 파일 경로, 폴더 경로, repo:<이름>
-        target: String,
+        /// 파일 경로, 폴더 경로, repo:<이름> (여러 개 줄 수 있다)
+        #[arg(required = true)]
+        targets: Vec<String>,
         #[arg(long)]
         app: Option<String>,
     },
@@ -87,7 +89,7 @@ enum Command {
     },
     /// stdio MCP 서버로 실행한다
     Serve,
-    /// Claude Code 훅이 부른다(표준 입력의 훅 JSON 을 읽는다). 이벤트: session-start, pre-read
+    /// Claude Code 훅이 부른다(표준 입력의 훅 JSON 을 읽는다). 이벤트: session-start, prompt, pre-read
     Hook { event: String },
 }
 
@@ -112,12 +114,13 @@ fn run(cli: Cli) -> Result<String> {
             paths,
         } => ops::add_group(&home, &name, &paths),
         Command::Index { app } => ops::index(&home, &cwd, app.as_deref()),
-        Command::Impact { target, full, app } => {
-            let run = if full { ops::impact_full } else { ops::impact };
-            run(&home, &cwd, app.as_deref(), &target)
+        Command::Impact { targets, full, app } => {
+            ops::impact_many(&home, &cwd, app.as_deref(), &targets, full)
         }
         Command::Source { targets, app } => ops::source(&home, &cwd, app.as_deref(), &targets),
-        Command::Outline { target, app } => ops::outline(&home, &cwd, app.as_deref(), &target),
+        Command::Outline { targets, app } => {
+            ops::outline_many(&home, &cwd, app.as_deref(), &targets)
+        }
         Command::Note {
             text,
             targets,
