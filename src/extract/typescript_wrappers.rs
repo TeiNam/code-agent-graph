@@ -13,8 +13,8 @@ const FUNCTION_KINDS: [&str; 3] = ["arrow_function", "function_expression", "fun
 
 #[derive(Debug, Default)]
 pub(super) struct Wrapped {
-    /// 래퍼 함수의 이름. 그 안의 `fetch` 는 호출 한 건으로 세지 않는다.
-    pub wrappers: Vec<String>,
+    /// (래퍼 함수의 이름, 그 `fetch` 의 URL). 이 `fetch` 는 호출 한 건으로 세지 않는다.
+    pub wrappers: Vec<(String, String)>,
     /// (클라이언트 이름, 경로 접두). `TsFile::clients` 와 같은 모양이다.
     pub clients: Vec<(String, Option<String>)>,
 }
@@ -51,14 +51,14 @@ fn callee_name<'a>(call: Node, source: &'a str) -> Option<&'a str> {
         .map(|callee| text(callee, source))
 }
 
-/// 함수가 `fetch(\`접두${첫 매개변수}\`)` 를 부르면 그 접두.
-fn fetch_prefix(function: Node, source: &str) -> Option<String> {
+/// 함수가 `fetch(\`접두${첫 매개변수}\`)` 를 부르면 (접두, URL 전체).
+fn fetch_prefix(function: Node, source: &str) -> Option<(String, String)> {
     let tail = format!("${{{}}}", first_parameter(function, source)?);
     all(function, "call_expression")
         .into_iter()
         .filter(|call| callee_name(*call, source) == Some("fetch"))
         .filter_map(|call| literal(*call_arguments(call).first()?, source))
-        .find_map(|url| url.strip_suffix(&tail).map(str::to_string))
+        .find_map(|url| Some((url.strip_suffix(&tail)?.to_string(), url.clone())))
 }
 
 /// 객체의 HTTP 메서드 속성이 래퍼에 자기 첫 매개변수를 넘기면 그 래퍼의 접두.
@@ -97,11 +97,15 @@ pub(super) fn find(root: Node, source: &str) -> Wrapped {
             .contains(&value.kind())
             .then_some((named(*declarator)?, value))
     });
-    let wrappers: HashMap<&str, String> = all(root, "function_declaration")
+    let found: Vec<(&str, (String, String))> = all(root, "function_declaration")
         .into_iter()
         .filter_map(|function| Some((named(function)?, function)))
         .chain(assigned)
         .filter_map(|(name, function)| Some((name, fetch_prefix(function, source)?)))
+        .collect();
+    let wrappers: HashMap<&str, String> = found
+        .iter()
+        .map(|(name, (prefix, _))| (*name, prefix.clone()))
         .collect();
     let clients = declarators
         .iter()
@@ -114,7 +118,10 @@ pub(super) fn find(root: Node, source: &str) -> Wrapped {
         })
         .collect();
     Wrapped {
-        wrappers: wrappers.keys().map(|name| name.to_string()).collect(),
+        wrappers: found
+            .iter()
+            .map(|(name, (_, url))| (name.to_string(), url.clone()))
+            .collect(),
         clients,
     }
 }

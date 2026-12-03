@@ -134,3 +134,15 @@ fn respond_wraps_the_outline_in_a_deny_decision_and_stays_quiet_otherwise() {
     let started = hook::respond(&home, "session-start", &payload);
     assert!(started.contains("real-graph"), "{started}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_device_or_pipe_is_never_read() {
+    let dir = common::fixture();
+    let (home, root, _) = indexed_with_a_big_file(&dir);
+    // 끝이 없는 장치 파일: 읽기 시작하면 돌아오지 않는다.
+    assert_eq!(
+        hook::pre_read(&home, &request(&root, "/dev/zero", "s1")),
+        None
+    );
+}

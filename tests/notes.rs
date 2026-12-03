@@ -256,6 +256,11 @@ fn outline_carries_the_notes_of_a_file_and_flags_ones_older_than_the_file() {
     let fresh = outline::outline(&mut s, &app, &root, file).unwrap();
     assert!(fresh.contains(&format!("[summary] {summary}")), "{fresh}");
     assert!(!fresh.contains("바뀜"), "{fresh}");
+    // 기록은 심볼 목록보다 앞에 온다: 긴 구조가 잘려도 기록은 남는다.
+    assert!(
+        fresh.find("기록\n").unwrap() < fresh.find("class AuthService").unwrap(),
+        "{fresh}"
+    );
     // 다른 파일의 구조에는 나오지 않는다.
     let other = outline::outline(&mut s, &app, &root, "be/services/report_service.py").unwrap();
     assert!(!other.contains(summary), "{other}");
