@@ -50,7 +50,7 @@ repositories ──tree-sitter──▶ facts ──resolve──▶ graph (Rela
 real-graph needs Rust 1.99 or newer. Install the binary first: the plugin's MCP server runs `real-graph serve`, so `real-graph` must be on your `PATH`.
 
 ```bash
-cargo install --git https://github.com/TeiNam/code-agent-graph   # from GitHub
+cargo install --git https://github.com/TeiNam/code-agent-real-graph   # from GitHub
 cargo install --path .                                            # from a clone
 real-graph --version
 ```
@@ -60,20 +60,20 @@ real-graph --version
 This repository is both the plugin and its marketplace. Inside Claude Code:
 
 ```
-/plugin marketplace add TeiNam/code-agent-graph
+/plugin marketplace add TeiNam/code-agent-real-graph
 /plugin install real-graph@real-graph
 ```
 
-Claude Code 2.1.275 or newer can do it in one line: `/plugin install real-graph --marketplace TeiNam/code-agent-graph`. To try it from a clone without installing, run `claude --plugin-dir /path/to/code-agent-graph`.
+Claude Code 2.1.275 or newer can do it in one line: `/plugin install real-graph --marketplace TeiNam/code-agent-real-graph`. To try it from a clone without installing, run `claude --plugin-dir /path/to/code-agent-real-graph`.
 
 ### Codex plugin
 
 ```bash
-codex plugin marketplace add TeiNam/code-agent-graph
+codex plugin marketplace add TeiNam/code-agent-real-graph
 codex plugin add real-graph@real-graph
 ```
 
-A local clone works too: `codex plugin marketplace add /path/to/code-agent-graph`. Check the result with `codex plugin list --marketplace real-graph` and `codex mcp list`.
+A local clone works too: `codex plugin marketplace add /path/to/code-agent-real-graph`. Check the result with `codex plugin list --marketplace real-graph` and `codex mcp list`.
 
 Both plugins add the `real-graph` skill (when to call which tool) and five MCP tools. If the tools do not appear, check that `real-graph --version` works in the same shell.
 

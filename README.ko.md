@@ -48,7 +48,7 @@ CLI 이면서 MCP 서버이고, Claude Code 와 Codex 양쪽의 플러그인이�
 Rust 1.99 이상이 필요하다. 바이너리를 먼저 설치한다. 플러그인의 MCP 서버가 `real-graph serve` 를 실행하므로 `real-graph` 가 `PATH` 에 있어야 한다.
 
 ```bash
-cargo install --git https://github.com/TeiNam/code-agent-graph   # GitHub 에서 바로
+cargo install --git https://github.com/TeiNam/code-agent-real-graph   # GitHub 에서 바로
 cargo install --path .                                            # 받아 둔 폴더에서
 real-graph --version
 ```
@@ -58,20 +58,20 @@ real-graph --version
 이 레포가 플러그인이면서 마켓플레이스다. Claude Code 안에서:
 
 ```
-/plugin marketplace add TeiNam/code-agent-graph
+/plugin marketplace add TeiNam/code-agent-real-graph
 /plugin install real-graph@real-graph
 ```
 
-Claude Code 2.1.275 이상은 한 줄로 된다: `/plugin install real-graph --marketplace TeiNam/code-agent-graph`. 설치하지 않고 받아 둔 폴더로 써 보려면 `claude --plugin-dir /path/to/code-agent-graph`.
+Claude Code 2.1.275 이상은 한 줄로 된다: `/plugin install real-graph --marketplace TeiNam/code-agent-real-graph`. 설치하지 않고 받아 둔 폴더로 써 보려면 `claude --plugin-dir /path/to/code-agent-real-graph`.
 
 ### Codex 플러그인
 
 ```bash
-codex plugin marketplace add TeiNam/code-agent-graph
+codex plugin marketplace add TeiNam/code-agent-real-graph
 codex plugin add real-graph@real-graph
 ```
 
-받아 둔 폴더도 된다: `codex plugin marketplace add /path/to/code-agent-graph`. `codex plugin list --marketplace real-graph` 와 `codex mcp list` 로 확인한다.
+받아 둔 폴더도 된다: `codex plugin marketplace add /path/to/code-agent-real-graph`. `codex plugin list --marketplace real-graph` 와 `codex mcp list` 로 확인한다.
 
 두 플러그인 모두 스킬 `real-graph`(언제 어떤 도구를 부를지)와 MCP 도구 다섯 개를 붙인다. 도구가 뜨지 않으면 같은 셸에서 `real-graph --version` 이 되는지 본다.
 
