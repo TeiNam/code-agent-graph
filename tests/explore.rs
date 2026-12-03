@@ -83,3 +83,20 @@ fn explore_lists_tables_and_columns_when_the_question_is_about_the_schema() {
     assert!(shown.contains("테이블 "), "{shown}");
     assert!(shown.contains("nickname"), "{shown}");
 }
+
+#[test]
+fn a_long_function_shows_the_part_the_question_is_about_not_just_its_head() {
+    let dir = common::fixture();
+    let root = common::app_root(&dir);
+    let filler: String = (0..300).map(|n| format!("    step_{n} = {n}\n")).collect();
+    let body = format!(
+        "def long_pipeline(request):\n{filler}    marker = special_marker_call(request)\n    return marker\n"
+    );
+    std::fs::write(root.join("be/services/pipeline_service.py"), body).unwrap();
+    let home = dir.path().join("home");
+    ops::add(&home, &root).unwrap();
+    let shown = ops::explore(&home, &root, None, "long_pipeline special_marker_call").unwrap();
+    assert!(shown.contains("def long_pipeline(request):"), "{shown}");
+    assert!(shown.contains("special_marker_call(request)"), "{shown}");
+    assert!(!shown.contains("step_150 = 150"), "{shown}");
+}

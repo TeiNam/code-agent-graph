@@ -7,7 +7,7 @@ use crate::note_search;
 use crate::registry::AppRef;
 use crate::store::{int, list, params, s, text, Store};
 use anyhow::Result;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// 한 번에 돌려주는 최대 글자 수.
@@ -32,6 +32,9 @@ const ENDPOINT_BOOST: f64 = 1_000.0;
 const ENDPOINTS: usize = 3;
 /// 상위 심볼은 본문을 이만큼 더 길게 보여 준다.
 const SEED_LINES_FACTOR: usize = 2;
+/// 긴 심볼을 발췌할 때 항상 싣는 머리 줄 수와, 맞은 줄의 앞뒤로 싣는 줄 수.
+const EXCERPT_HEAD_LINES: usize = 10;
+const EXCERPT_CONTEXT_LINES: usize = 6;
 /// 폴더를 물으면 파일마다 고르게 보이도록 심볼 하나의 본문을 이만큼만 싣는다.
 const FOLDER_SYMBOL_LINES: usize = 25;
 /// 스키마를 묻는 낱말. 이 중 하나가 나오면 테이블과 컬럼을 함께 적는다.
@@ -208,13 +211,13 @@ fn uid_list(uids: &[&str]) -> crate::store::Value {
     list(uids.iter().map(|uid| s(uid)).collect())
 }
 
-/// 상위 심볼이 부르는 것을 한 단계 따라가 점수를 나눠 준다.
+/// `seeds` 가 부르는 것을 한 단계 따라가 점수를 나눠 준다. 새로 닿은 심볼을 점수 순으로 돌려준다.
 fn with_neighbors(
     store: &mut Store,
     symbols: &[Symbol],
-    mut total: HashMap<usize, f64>,
-) -> Result<HashMap<usize, f64>> {
-    let seeds: Vec<(usize, f64)> = ranked(&total).into_iter().take(SEEDS).collect();
+    total: &mut HashMap<usize, f64>,
+    seeds: &[(usize, f64)],
+) -> Result<Vec<(usize, f64)>> {
     let uids: Vec<&str> = seeds
         .iter()
         .map(|(at, _)| symbols[*at].uid.as_str())
@@ -229,6 +232,7 @@ fn with_neighbors(
         .enumerate()
         .map(|(at, symbol)| (symbol.uid.as_str(), at))
         .collect();
+    let mut reached: Vec<(usize, f64)> = Vec::new();
     for row in &rows {
         let (from, to) = (text(&row[0]), text(&row[1]));
         let (Some(from), Some(to)) = (position.get(from.as_str()), position.get(to.as_str()))
@@ -239,10 +243,15 @@ fn with_neighbors(
             .iter()
             .find(|(at, _)| at == from)
             .map_or(0.0, |(_, score)| score * NEIGHBOR_WEIGHT);
+        if !total.contains_key(to) {
+            reached.push((*to, shared));
+        }
         let entry = total.entry(*to).or_default();
         *entry = entry.max(shared);
     }
-    Ok(total)
+    reached.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    reached.dedup_by_key(|(at, _)| *at);
+    Ok(reached)
 }
 
 const HTTP_METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
@@ -323,17 +332,55 @@ fn repo_name(app: &AppRef, repo_path: &str) -> String {
 }
 
 /// 줄 번호가 붙은 본문. 길면 앞부분만.
-fn body(symbol: &Symbol, lines: &[String], max_lines: usize) -> String {
-    let shown: String = lines
+/// 긴 심볼에서 보여 줄 줄 위치(0부터): 머리와, 질의의 낱말이 나오는 줄의 앞뒤.
+/// 맞는 줄이 없으면 앞부분만이다.
+fn excerpt(symbol: &Symbol, lines: &[String], max_lines: usize, asked: &[String]) -> Vec<usize> {
+    let first = symbol.line - 1;
+    let end = (first + symbol.lines()).min(lines.len());
+    if end - first.min(end) <= max_lines {
+        return (first..end).collect();
+    }
+    let own = symbol.local().to_lowercase();
+    let wanted: Vec<&String> = asked
         .iter()
-        .enumerate()
-        .skip(symbol.line - 1)
-        .take(symbol.lines().min(max_lines))
-        .map(|(index, line)| format!("{:<4}{line}\n", index + 1))
+        .filter(|term| term.is_ascii() && !own.contains(term.as_str()))
         .collect();
-    match symbol.lines().checked_sub(max_lines) {
-        Some(more) if more > 0 => format!("{shown}    … {more}줄 더 (:{} 까지)\n", symbol.end_line),
-        _ => shown,
+    let mut keep: BTreeSet<usize> = (first..first + EXCERPT_HEAD_LINES.min(max_lines)).collect();
+    let rest = lines.iter().enumerate().take(end);
+    for (at, line) in rest.skip(first + EXCERPT_HEAD_LINES) {
+        let line = line.to_lowercase();
+        if keep.len() >= max_lines || !wanted.iter().any(|term| line.contains(term.as_str())) {
+            continue;
+        }
+        keep.extend(
+            at.saturating_sub(EXCERPT_CONTEXT_LINES).max(first)
+                ..(at + EXCERPT_CONTEXT_LINES + 1).min(end),
+        );
+    }
+    if keep.len() <= EXCERPT_HEAD_LINES {
+        return (first..first + max_lines).collect();
+    }
+    keep.into_iter().collect()
+}
+
+/// 줄 번호가 붙은 본문. 길면 머리와 질의에 맞는 부분만 싣고, 건너뛴 곳은 `…` 로 적는다.
+fn body(symbol: &Symbol, lines: &[String], max_lines: usize, asked: &[String]) -> String {
+    let shown = excerpt(symbol, lines, max_lines, asked);
+    let mut out = String::new();
+    let mut previous = None;
+    for at in &shown {
+        if previous.is_some_and(|before| before + 1 != *at) {
+            out.push_str("    …\n");
+        }
+        out.push_str(&format!("{:<4}{}\n", at + 1, lines[*at]));
+        previous = Some(*at);
+    }
+    match symbol.lines().checked_sub(shown.len()) {
+        Some(more) if more > 0 => format!(
+            "{out}    … 싣지 않은 {more}줄 (:{}-{})\n",
+            symbol.line, symbol.end_line
+        ),
+        _ => out,
     }
 }
 
@@ -364,6 +411,7 @@ fn rendered(
     users: &HashMap<String, Vec<String>>,
     budget: usize,
     lines_for: &dyn Fn(usize) -> usize,
+    asked: &[String],
 ) -> (String, Vec<String>) {
     let mut files: HashMap<PathBuf, Vec<String>> = HashMap::new();
     let mut sections: BTreeMap<(usize, usize), String> = BTreeMap::new();
@@ -383,7 +431,7 @@ fn rendered(
             symbol.line,
             symbol.end_line.max(symbol.line),
             users_line(users.get(&symbol.uid)),
-            body(symbol, lines, max_lines)
+            body(symbol, lines, max_lines, asked)
         );
         let size = section.chars().count();
         if used + size > budget {
@@ -553,8 +601,15 @@ pub fn explore_within(
     let candidates: Vec<&Symbol> = match &folder {
         Some(_) => round_robin(&symbols, &direct),
         None => {
-            let total = with_neighbors(store, &symbols, direct)?;
-            ranked(&total).iter().map(|(at, _)| &symbols[*at]).collect()
+            // 흐름은 대개 두 단계 이상 이어진다: 상위 심볼이 부르는 것, 그리고 그것이 부르는 것.
+            let seeds: Vec<(usize, f64)> = ranked(&direct).into_iter().take(SEEDS).collect();
+            let reached = with_neighbors(store, &symbols, &mut direct, &seeds)?;
+            let next: Vec<(usize, f64)> = reached.into_iter().take(SEEDS).collect();
+            with_neighbors(store, &symbols, &mut direct, &next)?;
+            ranked(&direct)
+                .iter()
+                .map(|(at, _)| &symbols[*at])
+                .collect()
         }
     };
     let mut chosen: Vec<&Symbol> = Vec::new();
@@ -578,7 +633,8 @@ pub fn explore_within(
     let fixed =
         notes.chars().count() + schema.chars().count() + FOOTER.chars().count() + REST_SHOWN * 80;
     let budget = max_chars.saturating_sub(fixed);
-    let (shown, rest) = rendered(app, &chosen, &users, budget, &lines_for);
+    let asked = terms(query);
+    let (shown, rest) = rendered(app, &chosen, &users, budget, &lines_for, &asked);
     let more = match rest.is_empty() {
         true => String::new(),
         false => format!(
