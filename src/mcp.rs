@@ -74,6 +74,13 @@ pub struct ForgetArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExploreArgs {
+    /// 질문, 또는 함수·클래스·파일 이름 묶음 (예: `backfill_round DynamoCheckpointStore put`)
+    pub query: String,
+    pub app: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct SearchArgs {
     /// 이름·경로의 일부
     pub query: String,
@@ -112,6 +119,17 @@ impl Server {
             ops::impact_many(home, cwd, args.app.as_deref(), &targets, full)
         })
         .await
+    }
+
+    #[tool(
+        description = "가장 먼저 부르는 도구. 코드가 어떻게 동작하는지, 흐름, 어디에 무엇이 있는지 알아야 하거나 고치기 전에 호출한다. 질문이나 함수·클래스·파일 이름 묶음을 주면 관련 심볼들의 본문을 줄 번호와 함께 파일별로 묶어 한 번에 돌려주고(Read 와 같다. 돌려받은 파일을 다시 열지 않는다), 그것이 부르는 것의 본문과 누가 쓰는지, 관련 기록도 함께 준다. 흐름을 물을 때는 흐름 양끝의 이름을 함께 넣는다. 대개 이 한 번으로 충분하다."
+    )]
+    async fn explore(
+        &self,
+        Parameters(args): Parameters<ExploreArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(move |home, cwd| ops::explore(home, cwd, args.app.as_deref(), &args.query))
+            .await
     }
 
     #[tool(
@@ -183,6 +201,7 @@ impl Server {
 #[tool_handler(
     instructions = "이 작업 폴더의 코드는 real-graph 그래프에 인덱싱돼 있다. \
 소스 파일을 통째로 읽거나 호출처를 grep 하기 전에 이 서버의 도구를 먼저 쓴다. \
+어떻게 동작하는지·흐름·고치기 전 파악은 explore: 질문이나 이름 묶음을 주면 관련 심볼의 본문을 한 번에 준다(Read 와 같다. 다시 열지 않는다). 대개 이 한 번으로 충분하다. \
 파일·폴더의 구조는 outline: 심볼의 시그니처, 줄 범위, 호출 관계를 파일 전체보다 훨씬 적은 양으로 준다. \
 함수·클래스 하나의 본문은 source: 그 심볼의 줄만 준다. \
 누가 쓰는지, 고치면 무엇을 확인할지는 impact: 부르는 줄의 코드까지 주므로 다시 grep 하지 않는다. \

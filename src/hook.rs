@@ -18,7 +18,9 @@ const STATE_DIR: &str = "hook-state";
 pub const REPLY_MAX_CHARS: usize = 9_000;
 const CUT_NOTICE: &str = "\n… (잘림. real-graph 의 outline 도구로 전체를 본다)";
 /// 프롬프트에 미리 붙이는 글의 최대 글자 수. 요청마다 드는 비용이라 작게 둔다.
-pub const PROMPT_REPLY_CHARS: usize = 6_000;
+pub const PROMPT_REPLY_CHARS: usize = 12_000;
+/// 요청이 말한 심볼의 본문을 미리 넣을 때의 최대 글자 수.
+const PROMPT_EXPLORE_CHARS: usize = 8_000;
 /// 프롬프트에서 미리 조회하는 파일 수.
 const PROMPT_FILES: usize = 2;
 /// 파일 하나에서 미리 조회하는 심볼 수.
@@ -139,6 +141,7 @@ pub fn session_start(home: &Path, cwd: &Path) -> Option<String> {
     Some(format!(
         "이 폴더(앱 {app})의 코드는 real-graph 그래프에 인덱싱돼 있다. 코드를 읽거나 찾을 때 Read·Grep 보다 \
          real-graph MCP 도구를 먼저 쓴다(지연 로드된 도구이므로 ToolSearch 로 `real-graph` 를 불러온다).\n\
+         - 어떻게 동작하나, 흐름, 고치기 전 파악 → explore (질문이나 이름 묶음을 주면 관련 본문을 한 번에 준다. 대개 이것 하나로 충분하다)\n\
          - 파일·폴더에 무엇이 있나 → outline (파일을 통째로 읽지 않는다)\n\
          - 함수·클래스 하나의 본문 → source\n\
          - 누가 이것을 쓰나, 고치면 무엇을 확인하나 → impact (부르는 줄의 코드까지 준다. 다시 grep 하지 않는다)\n\
@@ -207,6 +210,14 @@ pub fn prompt_context(home: &Path, cwd: &Path, prompt: &str) -> Option<String> {
                 .filter_map(|file| prompt_file(home, cwd, file, &names)),
         )
         .collect();
+    // 파일을 말하지 않았어도 심볼 이름을 말했으면 그 본문을 미리 넣는다.
+    let explored = match files.is_empty() {
+        true => ops::explore_named(home, cwd, prompt, PROMPT_EXPLORE_CHARS)
+            .ok()
+            .flatten(),
+        false => None,
+    };
+    let found: Vec<String> = found.into_iter().chain(explored).collect();
     if found.is_empty() {
         return None;
     }

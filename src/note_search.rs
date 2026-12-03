@@ -24,7 +24,7 @@ fn words(query: &str) -> Vec<String> {
 }
 
 /// 낱말이 글에 나오나. 한글 낱말은 뒤(조사·어미)를 잘라 가며 본다.
-fn mentions(haystack: &str, word: &str) -> bool {
+pub(crate) fn mentions(haystack: &str, word: &str) -> bool {
     if word.is_ascii() {
         return haystack.contains(word);
     }

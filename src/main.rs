@@ -46,6 +46,14 @@ enum Command {
         #[arg(long)]
         app: Option<String>,
     },
+    /// 질문이나 이름 묶음에 맞는 심볼들의 본문을 한 번에 보여 준다
+    Explore {
+        /// 질문, 또는 함수·클래스·파일 이름들
+        #[arg(required = true)]
+        query: Vec<String>,
+        #[arg(long)]
+        app: Option<String>,
+    },
     /// 심볼(함수·메서드·클래스)의 본문만 줄 번호와 함께 보여 준다
     Source {
         /// 파일::심볼 (여러 개 줄 수 있다)
@@ -116,6 +124,9 @@ fn run(cli: Cli) -> Result<String> {
         Command::Index { app } => ops::index(&home, &cwd, app.as_deref()),
         Command::Impact { targets, full, app } => {
             ops::impact_many(&home, &cwd, app.as_deref(), &targets, full)
+        }
+        Command::Explore { query, app } => {
+            ops::explore(&home, &cwd, app.as_deref(), &query.join(" "))
         }
         Command::Source { targets, app } => ops::source(&home, &cwd, app.as_deref(), &targets),
         Command::Outline { targets, app } => {

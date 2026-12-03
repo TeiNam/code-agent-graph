@@ -74,7 +74,7 @@ fn mcp_server_lists_its_tools_and_answers_impact() {
         instructions.contains("outline") && instructions.contains("impact"),
         "{instructions}"
     );
-    assert_eq!(names.len(), 6);
+    assert_eq!(names.len(), 7);
     for n in ["impact", "note", "forget", "search", "outline", "source"] {
         assert!(names.contains(&n));
     }

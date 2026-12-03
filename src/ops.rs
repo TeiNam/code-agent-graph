@@ -152,6 +152,24 @@ pub fn source(home: &Path, cwd: &Path, app: Option<&str>, targets: &[String]) ->
     Ok(stale_warning(&fresh.stale) + &shown)
 }
 
+/// 질문이나 이름 묶음에 맞는 심볼들의 본문.
+pub fn explore(home: &Path, cwd: &Path, app: Option<&str>, query: &str) -> Result<String> {
+    let mut fresh = fresh(home, cwd, app)?;
+    let shown = crate::explore::explore(&mut fresh.store, &fresh.app, query)?;
+    Ok(stale_warning(&fresh.stale) + &shown)
+}
+
+/// 프롬프트 훅용: 요청이 심볼 이름을 말할 때만 그 본문을 `max_chars` 안에서 돌려준다.
+pub fn explore_named(
+    home: &Path,
+    cwd: &Path,
+    query: &str,
+    max_chars: usize,
+) -> Result<Option<String>> {
+    let mut fresh = fresh(home, cwd, None)?;
+    crate::explore::explore_within(&mut fresh.store, &fresh.app, query, max_chars, true)
+}
+
 /// `cwd` 가 속한 등록된 앱의 이름.
 pub fn app_name(home: &Path, cwd: &Path) -> Result<String> {
     let mut store = open_read(home)?;
