@@ -12,6 +12,8 @@ pub(super) enum Callee {
     /// `X.get(...)` 의 X. 클라이언트인지는 나중에 푼다.
     Client(String),
     Fetch,
+    /// Tauri 의 `invoke("명령")`.
+    Invoke,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +102,12 @@ fn resolve_call(files: &HashMap<&str, &TsFile>, file: &TsFile, raw: &RawCall) ->
                 }
             }
         }
+        // 명령 이름이 리터럴이 아닌 `invoke(name)` 은 어느 명령인지 알 수 없다. 호출로 세지 않는다.
+        (Callee::Invoke, Argument::Other) => None,
+        (Callee::Invoke, Argument::Literal(command)) => Some(Resolved {
+            path: Some(command.clone()),
+            suffix_only: false,
+        }),
         (Callee::Fetch, Argument::Other) => Some(unresolved),
         (Callee::Fetch, Argument::Literal(url)) => fetch_url(files, file, url),
     }

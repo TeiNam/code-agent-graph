@@ -6,7 +6,7 @@
 use super::python_symbols::{end_line, receiver_key, shorten, Receivers};
 use super::resolve::{ClassBase, FileScope};
 use super::tree::{children, line, named_children, text};
-use crate::model::{SymbolFact, SymbolKind, SIGNATURE_MAX_CHARS};
+use crate::model::{EndpointFact, SymbolFact, SymbolKind, SIGNATURE_MAX_CHARS, TAURI_METHOD};
 use std::collections::HashMap;
 use tree_sitter::Node;
 
@@ -26,6 +26,8 @@ pub(super) struct Declared {
     pub owners: HashMap<usize, String>,
     /// 파일 안 `mod x { … }` 에 든 심볼의 (짧은 이름, 전체 이름).
     pub nested: Vec<(String, String)>,
+    /// `#[tauri::command]` 가 붙은 함수. 프론트엔드의 `invoke("이름")` 과 짝지어진다.
+    pub commands: Vec<EndpointFact>,
 }
 
 /// 타입 표기에서 타입 이름. `unwrap` 이면 `&`, `Box<…>` 같은 포장을 벗긴다.
@@ -107,6 +109,20 @@ fn signature(node: Node, source: &str) -> String {
     shorten(&flat, SIGNATURE_MAX_CHARS)
 }
 
+/// 바로 위 속성에 `tauri::command` 가 있나.
+fn is_tauri_command(node: Node, source: &str) -> bool {
+    let mut previous = node.prev_sibling();
+    while let Some(above) = previous {
+        match above.kind() {
+            "attribute_item" if text(above, source).contains("tauri::command") => return true,
+            "attribute_item" | "line_comment" => {}
+            _ => return false,
+        }
+        previous = above.prev_sibling();
+    }
+    false
+}
+
 fn is_public(node: Node) -> bool {
     children(node)
         .iter()
@@ -126,6 +142,16 @@ impl Builder<'_> {
 
     fn add(&mut self, node: Node, name: String, kind: SymbolKind, parent: &str, exported: bool) {
         self.out.owners.insert(node.id(), name.clone());
+        if kind == SymbolKind::Function && is_tauri_command(node, self.source) {
+            let command = name.rsplit('.').next().unwrap_or(&name).to_string();
+            self.out.commands.push(EndpointFact {
+                method: TAURI_METHOD.to_string(),
+                path: command,
+                handler: name.clone(),
+                file: self.out.scope.path.clone(),
+                line: line(node),
+            });
+        }
         self.out.scope.symbols.push(SymbolFact {
             file: self.out.scope.path.clone(),
             kind,
@@ -228,6 +254,7 @@ pub(super) fn declare(root: Node, source: &str, path: &str) -> Declared {
             },
             owners: HashMap::new(),
             nested: Vec::new(),
+            commands: Vec::new(),
         },
     };
     for statement in named_children(root) {

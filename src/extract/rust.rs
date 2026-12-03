@@ -269,6 +269,8 @@ fn expand(prefix: &[String], tree: &str, out: &mut Vec<UsePath>) {
 #[derive(Default)]
 struct RustFile {
     path: String,
+    /// `#[tauri::command]` 함수.
+    commands: Vec<crate::model::EndpointFact>,
     imports: Vec<String>,
     bindings: HashMap<String, Binding>,
     star_sources: Vec<String>,
@@ -468,6 +470,7 @@ fn parse_file(root: &Path, file: &str, paths: &Paths) -> RustFile {
         scope,
         owners,
         nested,
+        commands,
     } = declare(tree.root_node(), &source, file);
     let mut receivers = Default::default();
     collect_receivers(tree.root_node(), &source, &owners, "", &mut receivers);
@@ -509,6 +512,7 @@ fn parse_file(root: &Path, file: &str, paths: &Paths) -> RustFile {
     RustFile {
         scope: FileScope { refs, ..scope },
         sql: found.sql,
+        commands,
         ..out
     }
 }
@@ -582,6 +586,7 @@ pub fn extract(root: &Path, files: &[String], known: &KnownTables) -> RepoFacts 
             .flat_map(|f| f.imports.iter().map(|to| (f.path.clone(), to.clone())))
             .collect(),
         table_uses: uses.into_iter().flatten().collect(),
+        endpoints: parsed.iter().flat_map(|f| f.commands.clone()).collect(),
         problems: parsed
             .iter()
             .flat_map(|f| f.problems.clone())

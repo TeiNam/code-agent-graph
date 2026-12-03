@@ -6,11 +6,13 @@ use super::typescript_calls::{api_calls, Argument, Callee, RawCall};
 use super::typescript_commonjs as commonjs;
 use super::typescript_symbols::{scope, Declared};
 use super::typescript_wrappers as wrappers;
-use crate::model::{Problem, ProblemKind, RepoFacts};
+use crate::model::{Problem, ProblemKind, RepoFacts, TAURI_METHOD};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use tree_sitter::Node;
 
+// shortcut: 이름이 `invoke` 인 함수 호출을 Tauri 로 본다(import 는 확인하지 않는다), 다른 `invoke` 가 섞여 보이면 import 를 본다
+const TAURI_INVOKE: &str = "invoke";
 pub(super) const HTTP_METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 const MODULE_SUFFIXES: [&str; 11] = [
     "",
@@ -562,6 +564,9 @@ fn call(node: Node, context: &Context, function: &str, out: &mut TsFile) {
             .map(|method| method.to_ascii_uppercase())
             .unwrap_or_else(|| "GET".to_string());
         out.calls.push(raw(Callee::Fetch, method));
+    } else if text(callee, context.source) == TAURI_INVOKE {
+        out.calls
+            .push(raw(Callee::Invoke, TAURI_METHOD.to_string()));
     } else if let Some((object, method)) = member_call(node, context.source) {
         if HTTP_METHODS.contains(&method) {
             let callee = Callee::Client(object.to_string());

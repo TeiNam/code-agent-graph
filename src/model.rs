@@ -94,6 +94,9 @@ pub struct Problem {
     pub what: String,
 }
 
+/// Tauri 명령(`#[tauri::command]` ↔ `invoke("이름")`)을 엔드포인트로 적을 때의 메서드 자리. 경로는 명령 이름이다.
+pub const TAURI_METHOD: &str = "TAURI";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndpointFact {
     pub method: String,

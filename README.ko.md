@@ -195,6 +195,7 @@ real-graph/src/hook.rs::cwd_of  :65-68
 | 심볼(함수·메서드·클래스·컴포넌트) | `be/services/auth_service.py::AuthService.get_me` |
 | Rust 파일 안 모듈의 심볼 | `src/lib.rs::tests.it_works` |
 | 엔드포인트 | `"GET /api/v2/auth/me"` |
+| Tauri 명령 | `"TAURI settings_get"` |
 | 테이블, 컬럼 | `user`, `user.nickname` |
 | 레포, 앱 | `repo:be`, `app` |
 
@@ -228,6 +229,7 @@ real-graph/src/hook.rs::cwd_of  :65-68
 | TypeScript·JavaScript·React (`*.ts`, `*.tsx`, `*.js`, `*.jsx`, `*.mjs`, `*.cjs`) | 함수, 클래스, 메서드, 인터페이스, 타입, enum, 내보낸 상수, 컴포넌트, 훅. JSX 와 타입 표기도 사용으로 본다 |
 | Node.js CommonJS | `require('./a')`(모듈·구조 분해·`.이름`), `module.exports = { … }`, `module.exports = X`, `exports.f = …`, `module.exports = require(…)` |
 | axios·fetch | `baseURL` 을 붙인 API 호출, 백엔드 엔드포인트와 짝지음. 같은 파일의 fetch 래퍼 위에 HTTP 메서드를 모은 객체(`const api = { get: (path) => request(path) }`)도 클라이언트로 본다 |
+| Tauri | Rust 의 `#[tauri::command]` 함수와 프론트엔드의 `invoke("이름")` 호출을 짝지어, 명령에서 그것을 부르는 화면까지 잇는다 |
 | Rust (`*.rs`) | 함수, struct, enum, trait, `impl` 메서드, 타입 별칭, `const`·`static`. `use`·`mod` 경로, 같은 레포의 다른 크레이트, `impl Trait for`(상속), 매크로 인자 안의 호출 |
 | MySQL (`*.sql`, Python·Rust 안의 SQL 문자열) | 테이블·컬럼, 어느 심볼이 읽고 쓰는지. `db.select("table", …)` 같은 헬퍼 호출 |
 
@@ -250,7 +252,7 @@ real-graph/src/hook.rs::cwd_of  :65-68
 - **타입 추론은 하지 않는다.** 모듈 수준 이름을 가리는 지역 변수는 틀린 연결을 만들 수 있다. 수신자 타입은 감싸는 함수·클래스 안에서 이름으로만 모은다.
 - **흔한 메서드 이름은 결과가 길다.** `repo` 의 타입을 모르는 `repo.save()` 는 이름이 `save` 인 모든 메서드에 이름만 일치로 나온다.
 - **실행 때 조립되는 SQL 은 테이블까지만 안다.** f-string 이나 이어 붙인 SQL 은 확신 낮음·컬럼 미상으로 이어진다. 스키마 파일에 `CREATE TABLE` 이 없는 테이블은 `status` 에 나온다.
-- **Rust.** 엔드포인트(axum·actix)와 HTTP 호출(reqwest)은 읽지 않는다. `#[path]` 모듈과 `macro_rules!` 본문도 읽지 않는다. 타입과 다른 파일에 적은 `impl` 의 메서드는 그 타입에 붙지 않는다. 한 타입의 고유 메서드와 trait 메서드가 이름이 같으면 심볼 하나로 합쳐진다. `Cargo.toml` 의 의존성 별칭은 따라가지 않는다.
+- **Rust.** HTTP 엔드포인트(axum·actix)와 HTTP 호출(reqwest)은 읽지 않는다. Tauri 명령만 예외다. `#[path]` 모듈과 `macro_rules!` 본문도 읽지 않는다. 타입과 다른 파일에 적은 `impl` 의 메서드는 그 타입에 붙지 않는다. 한 타입의 고유 메서드와 trait 메서드가 이름이 같으면 심볼 하나로 합쳐진다. `Cargo.toml` 의 의존성 별칭은 따라가지 않는다.
 - **Node.js.** Express 라우트는 읽지 않는다. `module.exports = { f() {…} }` 처럼 객체 안에서 바로 정의한 함수는 심볼이 아니다. 조건문·함수 안의 `module.exports` 는 무시한다. 한 파일의 두 함수가 같은 지역 이름으로 `require` 하면 하나로 본다. `package.json` 의 `main` 은 읽지 않는다. `*.min.js` 는 건너뛴다.
 - **한 레포는 한 앱에만 속한다.** 이미 다른 앱에 속한 폴더를 등록하면 오류가 난다.
 - **쓰기는 한 번에 한 프로세스만 한다.** 다른 프로세스가 쓰는 동안의 조회는 낡음 경고와 함께 답한다.
